@@ -4,63 +4,24 @@ public static partial class LayoutProvider
 {
     private static GeneratedAsset? _jsAsset;
 
-    private static string GetScriptsTag(bool enableLiveReload, bool enableDarkMode, long buildVersion, string basePath)
+    private static string GetScriptsTag(bool enableLiveReload, long buildVersion, string basePath)
     {
-        var asset = GetScriptsAsset(enableLiveReload, enableDarkMode, buildVersion, basePath);
+        var asset = GetScriptsAsset(enableLiveReload, buildVersion, basePath);
         return $"<script defer src=\"{basePath}/warden.js?v={asset.Version}\"></script>";
     }
 
-    internal static GeneratedAsset GetScriptsAsset(bool enableLiveReload, bool enableDarkMode, long buildVersion, string basePath) =>
-        GetOrBuildAsset(ref _jsAsset, $"{enableLiveReload} {enableDarkMode} {buildVersion} {basePath}",
-            () => BuildScriptsBody(enableLiveReload, enableDarkMode, buildVersion, basePath));
+    internal static GeneratedAsset GetScriptsAsset(bool enableLiveReload, long buildVersion, string basePath) =>
+        GetOrBuildAsset(ref _jsAsset, $"{enableLiveReload} {buildVersion} {basePath}",
+            () => BuildScriptsBody(enableLiveReload, buildVersion, basePath));
 
-    private static string BuildScriptsBody(bool enableLiveReload, bool enableDarkMode, long buildVersion, string basePath)
+    private static string BuildScriptsBody(bool enableLiveReload, long buildVersion, string basePath)
     {
-        // Non-toggle theme swaps (bfcache/other tab/OS flip) hit an already-painted page: suppress transitions or every element cross-fades.
-        var themeSyncScript = enableDarkMode
-            ? @"var themeRoot = document.documentElement;
-        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
-        function syncThemeToggle() {
-            var toggle = document.getElementById('theme-toggle');
-            if (!toggle) return;
-            var current = themeRoot.getAttribute('data-theme');
-            toggle.setAttribute('aria-checked', String(current ? current === 'dark' : prefersDark.matches));
-        }
-        function applyStoredTheme() {
-            var t = null;
-            try { t = localStorage.getItem('warden-theme'); } catch (_) {}
-            themeRoot.classList.add('no-theme-transition');
-            if (t === 'dark' || t === 'light') {
-                themeRoot.setAttribute('data-theme', t);
-                themeRoot.style.colorScheme = t;
-            } else {
-                themeRoot.removeAttribute('data-theme');
-                themeRoot.style.colorScheme = '';
-            }
-            requestAnimationFrame(function() {
-                requestAnimationFrame(function() {
-                    themeRoot.classList.remove('no-theme-transition');
-                });
-            });
-            syncThemeToggle();
-        }
-        window.addEventListener('pageshow', function(e) {
-            if (e.persisted) applyStoredTheme();
-        });
-        window.addEventListener('storage', function(e) {
-            if (e.key === 'warden-theme') applyStoredTheme();
-        });
-        prefersDark.addEventListener('change', syncThemeToggle);"
-            : "";
-
         return MinifyJs($@"
-        {themeSyncScript}
         document.addEventListener('DOMContentLoaded', function() {{
             function wardenCopy(text) {{
                 return Promise.resolve().then(function() {{ return navigator.clipboard.writeText(text); }});
             }}
             var scrollIndicator = document.getElementById('scroll-indicator');
-            var themeToggle = document.getElementById('theme-toggle');
 
             if ({(enableLiveReload ? "true" : "false")}) {{
                 var currentBuildVersion = {buildVersion};
@@ -74,31 +35,6 @@ public static partial class LayoutProvider
                         }})
                         ['catch'](function() {{}});
                 }}, 5000);
-            }}
-
-            if (themeToggle) {{
-                syncThemeToggle();
-
-                themeToggle.addEventListener('click', function() {{
-                    var current = themeRoot.getAttribute('data-theme');
-                    var isDark = current ? current === 'dark' : prefersDark.matches;
-                    var next = isDark ? 'light' : 'dark';
-                    if ((next === 'dark') === prefersDark.matches) {{
-                        themeRoot.removeAttribute('data-theme');
-                        themeRoot.style.colorScheme = '';
-                        try {{ localStorage.removeItem('warden-theme'); }} catch (e) {{}}
-                    }} else {{
-                        themeRoot.setAttribute('data-theme', next);
-                        themeRoot.style.colorScheme = next;
-                        try {{ localStorage.setItem('warden-theme', next); }} catch (e) {{}}
-                    }}
-                    themeToggle.setAttribute('aria-checked', String(next === 'dark'));
-
-                    // Mermaid bakes theme colors into its SVG at render time; reload to re-render.
-                    if (document.querySelector('.mermaid')) {{
-                        location.reload();
-                    }}
-                }});
             }}
 
             var mobileNav = window.matchMedia('(max-width: 620px)');
@@ -537,51 +473,68 @@ public static partial class LayoutProvider
                 }});
             }});
 
-            // Mermaid ignores CSS variables, so the theme's tokens are read once and passed in.
+            // Mermaid ignores CSS variables, so the active theme tokens are passed in when rendering.
             var mermaidBlocks = document.querySelectorAll('.mermaid');
             if (mermaidBlocks.length && window.mermaid) {{
-                var currentTheme = document.documentElement.getAttribute('data-theme');
-                var prefersDarkNow = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                var mermaidIsDark = currentTheme ? currentTheme === 'dark' : prefersDarkNow;
-                var rootStyle = getComputedStyle(document.documentElement);
-                function themeToken(name) {{ return rootStyle.getPropertyValue(name).trim(); }}
-                window.mermaid.initialize({{
-                    theme: 'base',
-                    themeVariables: {{
-                        darkMode: mermaidIsDark,
-                        fontFamily: themeToken('--font-sans'),
-                        background: themeToken('--bg-color'),
-                        primaryColor: themeToken('--accent-light'),
-                        primaryTextColor: themeToken('--text-color'),
-                        primaryBorderColor: themeToken('--accent'),
-                        secondaryColor: themeToken('--code-bg'),
-                        tertiaryColor: themeToken('--sidebar-bg'),
-                        mainBkg: themeToken('--accent-light'),
-                        nodeBorder: themeToken('--accent'),
-                        clusterBkg: themeToken('--sidebar-bg'),
-                        clusterBorder: themeToken('--border'),
-                        lineColor: themeToken('--text-muted'),
-                        textColor: themeToken('--text-color'),
-                        titleColor: themeToken('--text-color'),
-                        edgeLabelBackground: themeToken('--bg-color'),
-                        noteBkgColor: themeToken('--code-bg'),
-                        noteTextColor: themeToken('--text-color'),
-                        noteBorderColor: themeToken('--border'),
-                        // Alert hues, not accent tints: slices derived from one accent are indistinguishable.
-                        pie1: themeToken('--accent'),
-                        pie2: themeToken('--alert-note'),
-                        pie3: themeToken('--alert-tip'),
-                        pie4: themeToken('--alert-warning'),
-                        pie5: themeToken('--alert-important'),
-                        pie6: themeToken('--alert-caution'),
-                        pieStrokeColor: themeToken('--bg-color'),
-                        pieOuterStrokeColor: themeToken('--border'),
-                        pieSectionTextColor: themeToken('--bg-color'),
-                        pieTitleTextColor: themeToken('--text-color'),
-                        pieLegendTextColor: themeToken('--text-color')
-                    }}
-                }});
-                window.mermaid.run();
+                var sources = Array.from(mermaidBlocks, function(block) {{ return block.textContent; }});
+                var renderId = 0;
+                var renders = Promise.resolve();
+                function renderMermaid() {{
+                    var rootStyle = getComputedStyle(document.documentElement);
+                    function themeToken(name) {{ return rootStyle.getPropertyValue(name).trim(); }}
+                    window.mermaid.initialize({{
+                        startOnLoad: false,
+                        theme: 'base',
+                        themeVariables: {{
+                            darkMode: window.wardenState?.isDark() ?? (rootStyle.colorScheme === 'dark'),
+                            fontFamily: themeToken('--font-sans'),
+                            background: themeToken('--bg-color'),
+                            primaryColor: themeToken('--accent-light'),
+                            primaryTextColor: themeToken('--text-color'),
+                            primaryBorderColor: themeToken('--accent'),
+                            secondaryColor: themeToken('--code-bg'),
+                            tertiaryColor: themeToken('--sidebar-bg'),
+                            mainBkg: themeToken('--accent-light'),
+                            nodeBorder: themeToken('--accent'),
+                            clusterBkg: themeToken('--sidebar-bg'),
+                            clusterBorder: themeToken('--border'),
+                            lineColor: themeToken('--text-muted'),
+                            textColor: themeToken('--text-color'),
+                            titleColor: themeToken('--text-color'),
+                            edgeLabelBackground: themeToken('--bg-color'),
+                            noteBkgColor: themeToken('--code-bg'),
+                            noteTextColor: themeToken('--text-color'),
+                            noteBorderColor: themeToken('--border'),
+                            // Alert hues, not accent tints: slices derived from one accent are indistinguishable.
+                            pie1: themeToken('--accent'),
+                            pie2: themeToken('--alert-note'),
+                            pie3: themeToken('--alert-tip'),
+                            pie4: themeToken('--alert-warning'),
+                            pie5: themeToken('--alert-important'),
+                            pie6: themeToken('--alert-caution'),
+                            pieStrokeColor: themeToken('--bg-color'),
+                            pieOuterStrokeColor: themeToken('--border'),
+                            pieSectionTextColor: themeToken('--bg-color'),
+                            pieTitleTextColor: themeToken('--text-color'),
+                            pieLegendTextColor: themeToken('--text-color')
+                        }}
+                    }});
+                    return Promise.all(Array.from(mermaidBlocks, function(block, index) {{
+                        var id = 'warden-mermaid-' + renderId++;
+                        return window.mermaid.render(id, sources[index]).then(function(result) {{
+                            block.innerHTML = result.svg;
+                            block.setAttribute('data-processed', 'true');
+                            if (result.bindFunctions) result.bindFunctions(block);
+                        }})['catch'](function() {{
+                            document.getElementById('d' + id)?.remove();
+                        }});
+                    }}));
+                }}
+                function queueMermaidRender() {{
+                    renders = renders.then(renderMermaid);
+                }}
+                queueMermaidRender();
+                document.addEventListener('warden-theme-change', queueMermaidRender);
             }}
 
             // Self-hosted Leaflet maps. Tiles from OpenStreetMap; popups built via textContent (no HTML injection).
@@ -722,7 +675,7 @@ public static partial class LayoutProvider
             var promoClose = document.getElementById('promo-bar-close');
             if (promoBar && promoClose) {{
                 promoClose.addEventListener('click', function() {{
-                    try {{ localStorage.setItem('warden-promo-dismissed', promoBar.getAttribute('data-promo-id') || '1'); }} catch (_) {{}}
+                    window.wardenState?.write('promo-dismissed', promoBar.getAttribute('data-promo-id') || '1');
                     var removed = false;
                     var removeBar = function() {{ if (!removed) {{ removed = true; promoBar.remove(); }} }};
                     promoBar.addEventListener('transitionend', function(e) {{
@@ -767,9 +720,7 @@ public static partial class LayoutProvider
             // server renders a UTC fallback; this rewrites it to the viewer's own locale, in whatever
             // timezone is currently selected (device default until the timezone picker below overrides it)
             function currentTimezone() {{
-                try {{
-                    return localStorage.getItem('warden-tz') || Intl.DateTimeFormat().resolvedOptions().timeZone;
-                }} catch (e) {{ return Intl.DateTimeFormat().resolvedOptions().timeZone; }}
+                return window.wardenState?.read('timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone;
             }}
             function formatLocalMoment(iso) {{
                 try {{
@@ -883,7 +834,7 @@ public static partial class LayoutProvider
                     tzToggle.classList.toggle('timezone-toggle--overridden', isOverridden);
                 }}
 
-                function storedTimezone() {{ try {{ return localStorage.getItem('warden-tz'); }} catch (e) {{ return null; }} }}
+                function storedTimezone() {{ return window.wardenState?.read('timezone'); }}
 
                 var TZ_ICON_AUTO = '<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><circle cx=""12"" cy=""12"" r=""10""/><path d=""M12 6v6l4 2""/></svg>';
                 var TZ_ICON_CURRENT = '<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><path d=""M12 21s-7-6.5-7-11a7 7 0 0 1 14 0c0 4.5-7 11-7 11z""/><circle cx=""12"" cy=""10"" r=""2.5""/></svg>';
@@ -923,7 +874,7 @@ public static partial class LayoutProvider
 
                 function selectTimezone(zone) {{
                     var autoZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                    try {{ if (zone === autoZone) localStorage.removeItem('warden-tz'); else localStorage.setItem('warden-tz', zone); }} catch (e) {{}}
+                    window.wardenState?.write('timezone', zone === autoZone ? null : zone);
                     setTzBadge(currentTimezone());
                     applyTimezone();
                     closeTimezoneDropdown();

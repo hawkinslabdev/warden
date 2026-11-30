@@ -61,18 +61,8 @@ public static partial class LayoutProvider
 
         var enableDarkMode = themeMode == ThemeMode.Auto;
 
-        var forcedThemeAttr = themeMode switch
-        {
-            ThemeMode.Dark => " data-theme=\"dark\"",
-            ThemeMode.Light => " data-theme=\"light\"",
-            _ => "",
-        };
-
-        var nonceAttr = nonce is { Length: > 0 } ? $" nonce=\"{nonce}\"" : "";
-        // Pre-<style> so no transition can fire; without a stored theme, data-theme stays unset so CSS follows live OS changes.
-        var themeInitScript = enableDarkMode
-            ? "<script" + nonceAttr + ">(function(){try{var t=localStorage.getItem('warden-theme');if(t==='dark'||t==='light'){var r=document.documentElement;r.setAttribute('data-theme',t);r.style.colorScheme=t;}}catch(e){}})();</script>"
-            : "";
+        var forcedThemeAttr = GetThemeAttribute(themeMode);
+        var browserStateHead = GetBrowserStateHead(basePath, themeMode, nonce);
 
         var timezoneWidgetHtml = $@"<div class=""timezone-widget"">
                 <button type=""button"" class=""icon-btn timezone-toggle"" id=""timezone-toggle"" aria-haspopup=""true"" aria-expanded=""false"" aria-label=""{HtmlEncode(l.StatusTimezoneAriaLabel)}"">
@@ -91,13 +81,6 @@ public static partial class LayoutProvider
             </button>"
             : "";
 
-        var colorSchemeMeta = themeMode switch
-        {
-            ThemeMode.Auto => "<meta name=\"color-scheme\" content=\"light dark\">",
-            ThemeMode.Dark => "<meta name=\"color-scheme\" content=\"dark\">",
-            _ => "<meta name=\"color-scheme\" content=\"light\">",
-        };
-
         var canonicalLink = canonicalUrl is { Length: > 0 }
             ? $"<link rel=\"canonical\" href=\"{HtmlEncode(canonicalUrl)}\">"
             : string.Empty;
@@ -108,8 +91,7 @@ public static partial class LayoutProvider
 <html lang=""{HtmlEncode(lang)}"" class=""theme-{HtmlEncode(activeTheme.Name)}""{forcedThemeAttr}>
 <head>
     <meta charset=""UTF-8"">
-    {themeInitScript}
-    {colorSchemeMeta}
+    {browserStateHead}
     <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
     <title>{HtmlEncode(title)}</title>
     {descriptionHtml}
@@ -147,7 +129,7 @@ public static partial class LayoutProvider
         </article>
     </main>
     {footerHtml}
-    {GetScriptsTag(enableLiveReload, enableDarkMode, buildVersion, basePath)}
+    {GetScriptsTag(enableLiveReload, buildVersion, basePath)}
 </body>
 </html>");
     }
@@ -156,10 +138,12 @@ public static partial class LayoutProvider
         Func<string?, string> htmlEncode,
         string basePath = "",
         string lang = "en",
-        IWardenTheme? theme = null)
+        IWardenTheme? theme = null,
+        ThemeMode themeMode = ThemeMode.Auto,
+        string? nonce = null)
     {
         var l = Localization.Current;
-        return BuildMinimalStatusPage(htmlEncode, basePath, lang, theme, "404", l.NotFoundTitle, l.NotFoundMessage, l.NotFoundHome);
+        return BuildMinimalStatusPage(htmlEncode, basePath, lang, theme, themeMode, nonce, "404", l.NotFoundTitle, l.NotFoundMessage, l.NotFoundHome);
     }
 
     // no exception detail shown to visitors.
@@ -167,43 +151,38 @@ public static partial class LayoutProvider
         Func<string?, string> htmlEncode,
         string basePath = "",
         string lang = "en",
-        IWardenTheme? theme = null)
+        IWardenTheme? theme = null,
+        ThemeMode themeMode = ThemeMode.Auto,
+        string? nonce = null)
     {
         var l = Localization.Current;
-        return BuildMinimalStatusPage(htmlEncode, basePath, lang, theme, "500", l.ServerErrorTitle, l.ServerErrorMessage, l.NotFoundHome);
+        return BuildMinimalStatusPage(htmlEncode, basePath, lang, theme, themeMode, nonce, "500", l.ServerErrorTitle, l.ServerErrorMessage, l.NotFoundHome);
     }
 
     private static string BuildMinimalStatusPage(
         Func<string?, string> htmlEncode, string basePath, string lang, IWardenTheme? theme,
-        string code, string title, string message, string homeLabel)
+        ThemeMode themeMode, string? nonce, string code, string title, string message, string homeLabel)
     {
         var homeHref = basePath.Length == 0 ? "/" : $"{basePath}/";
         var activeTheme = theme ?? ThemeRegistry.Default;
         // avoids escaping js/css braces below.
         var darkVars = ThemeCssBuilder.BuildMinimalTokenCss(activeTheme);
         var lightVars = ThemeCssBuilder.BuildMinimalLightTokenCss(activeTheme);
-        const string themeInit = "<script>(function(){" +
-            "function apply(){try{var t=localStorage.getItem('warden-theme');var r=document.documentElement;" +
-            "if(t==='dark'||t==='light'){r.setAttribute('data-theme',t);r.style.colorScheme=t;}" +
-            "else{r.removeAttribute('data-theme');r.style.colorScheme='';}" +
-            "}catch(e){}}" +
-            "apply();" +
-            "window.addEventListener('pageshow',function(e){if(e.persisted)apply();});" +
-            "})()</script>";
-        var darkCss = "@media (prefers-color-scheme: dark) {" +
-            ":root:not([data-theme=\"light\"]) {" + darkVars + "}" +
-            "}" +
-            ":root[data-theme=\"dark\"] {" + darkVars + "}";
+        var browserStateHead = GetBrowserStateHead(basePath, themeMode, nonce);
+        var forcedThemeAttr = GetThemeAttribute(themeMode);
+        var nonceAttr = nonce is { Length: > 0 } ? $" nonce=\"{nonce}\"" : "";
+        var darkCss = ThemeCssBuilder.BuildMinimalDarkModeCss(themeMode, darkVars);
         return $@"
 <!DOCTYPE html>
-<html lang=""{htmlEncode(lang)}"" class=""theme-{htmlEncode(activeTheme.Name)}"">
+<html lang=""{htmlEncode(lang)}"" class=""theme-{htmlEncode(activeTheme.Name)}""{forcedThemeAttr}>
 <head>
     <meta charset=""UTF-8"">
-    {themeInit}
+    {browserStateHead}
     <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
     <title>{htmlEncode(title)}</title>
-    <style>
+    <style{nonceAttr}>
         :root {{
+            background-color: var(--bg-color);
 {lightVars}            --font-sans: system-ui, -apple-system, BlinkMacSystemFont, ""Segoe UI"", Roboto, sans-serif;
         }}
         {darkCss}

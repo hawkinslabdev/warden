@@ -54,6 +54,25 @@ public sealed class IntegrationTests : IClassFixture<WardenWebApplicationFactory
     public IntegrationTests(WardenWebApplicationFactory factory) => _factory = factory;
 
     [Fact]
+    public async Task AltchaModuleLoadsFromTheMountedSiteBeforeVerification()
+    {
+        using var mounted = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Docs:BasePath", "/mounted");
+            builder.UseSetting("Altcha:Enabled", "true");
+        });
+        using var client = mounted.CreateClient();
+
+        using var page = await client.GetAsync("/mounted/");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, page.StatusCode);
+        Assert.Contains("/mounted/altcha/challenge", await page.Content.ReadAsStringAsync());
+
+        using var script = await client.GetAsync("/mounted/js/altcha.min.js");
+        Assert.Equal(HttpStatusCode.OK, script.StatusCode);
+        Assert.Contains("javascript", script.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
     public async Task Root_RendersStatusPageDirectly()
     {
         var client = _factory.CreateClient();

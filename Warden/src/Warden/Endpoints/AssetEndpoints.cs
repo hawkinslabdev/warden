@@ -29,13 +29,9 @@ internal static class AssetEndpoints
         await ctx.Response.WriteAsync(asset.Body);
     }
 
-    private static async Task GetScript(HttpContext ctx, ContentService content, ThemeOptions theme, DocsOptions docsOptions, PageRequestSettings settings)
+    private static async Task GetScript(HttpContext ctx, ContentService content, DocsOptions docsOptions, PageRequestSettings settings)
     {
-        var config = content.SiteConfig;
-        var themeSelection = ThemeSelection.Resolve(theme, settings.CliTheme, config?.Theme);
-        var enableDarkMode = themeSelection.Mode == ThemeMode.Auto;
-
-        var asset = LayoutProvider.GetScriptsAsset(docsOptions.EnableHotReload, enableDarkMode, content.BuildVersion, settings.BasePath);
+        var asset = LayoutProvider.GetScriptsAsset(docsOptions.EnableHotReload, content.BuildVersion, settings.BasePath);
         WriteCacheHeaders(ctx);
         ctx.Response.ContentType = "text/javascript; charset=utf-8";
         await ctx.Response.WriteAsync(asset.Body);

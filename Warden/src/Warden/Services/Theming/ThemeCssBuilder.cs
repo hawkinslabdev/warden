@@ -12,7 +12,8 @@ public static class ThemeCssBuilder
         var light = Merge(ThemeDefaults.Light, theme.LightTokens);
         var sb = new StringBuilder();
 
-        sb.Append("        :root {\n            color-scheme: light;\n")
+        sb.Append("        :root {\n            color-scheme: ")
+          .Append(mode == ThemeMode.Auto ? "light dark" : "light").Append(";\n")
           .Append(RenderVars(light))
           .Append("        }\n");
 
@@ -25,12 +26,29 @@ public static class ThemeCssBuilder
         {
             sb.Append("        @media (prefers-color-scheme: dark) {\n")
               .Append("            :root:not([data-theme=\"light\"]) {\n").Append(dark).Append("            }\n")
-              .Append("        }\n");
+              .Append("        }\n")
+              .Append("        :root[data-theme=\"light\"] { color-scheme: light; }\n");
         }
 
         sb.Append("        :root[data-theme=\"dark\"] {\n").Append(dark).Append("        }\n");
 
         return sb.ToString();
+    }
+
+    internal static string BuildMinimalDarkModeCss(ThemeMode mode, string darkVars)
+    {
+        if (mode == ThemeMode.Light)
+            return ":root { color-scheme: light; }";
+
+        var darkDeclarations = "color-scheme: dark;" + darkVars;
+        if (mode == ThemeMode.Dark)
+            return ":root {" + darkDeclarations + "}";
+
+        return ":root { color-scheme: light dark; }"
+            + ":root[data-theme=\"light\"] { color-scheme: light; }"
+            + "@media (prefers-color-scheme: dark) {"
+            + ":root:not([data-theme=\"light\"]) {" + darkDeclarations + "}}"
+            + ":root[data-theme=\"dark\"] {" + darkDeclarations + "}";
     }
 
     /// <summary>The four tokens <c>Get404Layout</c> inlines in its own miniature stylesheet.</summary>

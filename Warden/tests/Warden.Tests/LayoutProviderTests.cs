@@ -6,6 +6,21 @@ namespace Warden.Tests;
 public sealed class LayoutProviderTests
 {
     [Fact]
+    public void StatusPageUsesTheSameThemeBootstrapAsRegularPages()
+    {
+        const string basePath = "/docs";
+        const string nonce = "test-nonce";
+        const string bootstrap = "<script nonce=\"test-nonce\" data-base-path=\"/docs\">";
+        var page = LayoutProvider.GetLayout("Title", "<p>content</p>", basePath: basePath, nonce: nonce);
+        var notFound = LayoutProvider.Get404Layout(LayoutProvider.HtmlEncode, basePath, nonce: nonce);
+
+        Assert.Contains(bootstrap, page);
+        Assert.Contains(bootstrap, notFound);
+        Assert.True(page.IndexOf(bootstrap, StringComparison.Ordinal) < page.IndexOf("<link rel=\"stylesheet\"", StringComparison.Ordinal));
+        Assert.True(notFound.IndexOf(bootstrap, StringComparison.Ordinal) < notFound.IndexOf("<style nonce=\"test-nonce\">", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GetLayout_ContainsTitle()
     {
         var html = LayoutProvider.GetLayout(

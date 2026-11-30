@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using Ixnas.AltchaNet;
 using Microsoft.AspNetCore.DataProtection;
 using Warden.Models;
@@ -12,7 +13,7 @@ namespace Warden.Configuration;
 
 public static class AltchaGate
 {
-    internal const string CookieName = "warden_altcha";
+    private const string CookieNamePrefix = "warden_altcha_";
     private const string ProtectorPurpose = "Warden.Altcha.Session";
 
     public static IServiceCollection AddAltchaGate(this IServiceCollection services, AltchaOptions options)
@@ -47,7 +48,8 @@ public static class AltchaGate
                 return;
             }
 
-            if (context.Request.Cookies.TryGetValue(CookieName, out var token) && IsValidSession(context, token))
+            var cookieName = SessionCookieName(context);
+            if (context.Request.Cookies.TryGetValue(cookieName, out var token) && IsValidSession(context, cookieName, token))
             {
                 await next(context);
                 return;
@@ -56,11 +58,11 @@ public static class AltchaGate
             await RenderChallengePage(context);
         });
 
-    private static bool IsValidSession(HttpContext context, string token)
+    private static bool IsValidSession(HttpContext context, string cookieName, string token)
     {
         try
         {
-            GetProtector(context).Unprotect(token, out _);
+            GetProtector(context, cookieName).Unprotect(token, out _);
             return true;
         }
         catch (CryptographicException)
@@ -69,15 +71,39 @@ public static class AltchaGate
         }
     }
 
-    internal static string IssueSessionCookieValue(HttpContext context) =>
-        GetProtector(context).Protect("ok", SessionLifetime(context));
+    internal static void IssueSessionCookie(HttpContext context)
+    {
+        var lifetime = TimeSpan.FromHours(context.RequestServices.GetRequiredService<AltchaOptions>().SessionHours);
+        var cookieName = SessionCookieName(context);
+        var token = GetProtector(context, cookieName).Protect("ok", lifetime);
+        context.Response.Cookies.Append(cookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            MaxAge = lifetime,
+            Path = SessionCookiePath(context),
+        });
+    }
 
-    internal static TimeSpan SessionLifetime(HttpContext context) =>
-        TimeSpan.FromHours(context.RequestServices.GetRequiredService<AltchaOptions>().SessionHours);
+    private static string SessionCookieName(HttpContext context)
+    {
+        var request = context.Request;
+        var port = request.Host.Port ?? (request.IsHttps ? 443 : 80);
+        var scope = $"{request.Scheme}:{port}:{SessionCookiePath(context)}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(scope));
+        return CookieNamePrefix + Convert.ToHexStringLower(hash.AsSpan(0, 16));
+    }
 
-    private static ITimeLimitedDataProtector GetProtector(HttpContext context) =>
+    private static string SessionCookiePath(HttpContext context)
+    {
+        var basePath = context.RequestServices.GetRequiredService<PageRequestSettings>().BasePath;
+        return basePath.Length == 0 ? "/" : new PathString(basePath).ToUriComponent();
+    }
+
+    private static ITimeLimitedDataProtector GetProtector(HttpContext context, string cookieName) =>
         context.RequestServices.GetRequiredService<IDataProtectionProvider>()
-            .CreateProtector(ProtectorPurpose)
+            .CreateProtector(ProtectorPurpose, cookieName)
             .ToTimeLimitedDataProtector();
 
     private static Task RenderChallengePage(HttpContext context)
@@ -86,7 +112,7 @@ public static class AltchaGate
         var settings = context.RequestServices.GetRequiredService<PageRequestSettings>();
         var content = context.RequestServices.GetRequiredService<ContentService>();
         var config = content.SiteConfig;
-        var activeTheme = ThemeSelection.Resolve(themeOptions, settings.CliTheme, config?.Theme).Theme;
+        var selection = ThemeSelection.Resolve(themeOptions, settings.CliTheme, config?.Theme);
         var lang = Config.ResolveLocale(config)?.Code ?? "en";
 
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
@@ -98,33 +124,35 @@ public static class AltchaGate
         context.Response.Headers.ContentSecurityPolicy =
             SecurityHeaders.BuildNonceCsp(context.Response.Headers.ContentSecurityPolicy.ToString(), nonce, nonceStyles: false) + "; worker-src 'self' blob:";
         var customCssLink = ThemeProvider.BuildCustomCssLink(themeOptions, settings.ThemeDir, settings.BasePath);
-        return context.Response.WriteAsync(BuildChallengePageHtml(activeTheme, lang, customCssLink, nonce));
+        return context.Response.WriteAsync(BuildChallengePageHtml(selection, lang, customCssLink, nonce, settings.BasePath));
     }
 
-    private static string BuildChallengePageHtml(IWardenTheme activeTheme, string lang, string customCssLink, string nonce)
+    private static string BuildChallengePageHtml(ThemeSelection selection, string lang, string customCssLink, string nonce, string basePath)
     {
         var l = Localization.Current;
+        var (activeTheme, mode) = selection;
         var lightVars = ThemeCssBuilder.BuildMinimalLightTokenCss(activeTheme)
             + "            --gate-error: #cf222e;\n";
         var darkVars = ThemeCssBuilder.BuildMinimalTokenCss(activeTheme)
             + ";--gate-error:#f85149;";
-        var darkCss = "@media (prefers-color-scheme: dark) {"
-            + ":root:not([data-theme=\"light\"]) {" + darkVars + "}"
-            + "}"
-            + ":root[data-theme=\"dark\"] {" + darkVars + "}";
+        var darkCss = ThemeCssBuilder.BuildMinimalDarkModeCss(mode, darkVars);
+        var browserStateHead = LayoutProvider.GetBrowserStateHead(basePath, mode, nonce);
+        var forcedThemeAttr = LayoutProvider.GetThemeAttribute(mode);
+        var encodedBasePath = LayoutProvider.HtmlEncode(basePath);
 
         return $$"""
             <!doctype html>
-            <html lang="{{LayoutProvider.HtmlEncode(lang)}}" class="theme-{{activeTheme.Name}}">
+            <html lang="{{LayoutProvider.HtmlEncode(lang)}}" class="theme-{{activeTheme.Name}}"{{forcedThemeAttr}}>
             <head>
             <meta charset="utf-8">
-            {{ThemeInitScript(nonce)}}
+            {{browserStateHead}}
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="robots" content="noindex,nofollow">
             <title>{{LayoutProvider.HtmlEncode(l.AltchaGateTitle)}}</title>
-            <script type="module" src="/js/altcha.min.js" nonce="{{nonce}}"></script>
+            <script type="module" src="{{encodedBasePath}}/js/altcha.min.js" nonce="{{nonce}}"></script>
             <style nonce="{{nonce}}">
                 :root {
+                    background-color: var(--bg-color);
                 {{lightVars}}    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 }
                 {{darkCss}}
@@ -165,7 +193,7 @@ public static class AltchaGate
                 <p>{{LayoutProvider.HtmlEncode(l.AltchaGateErrorDetail)}}</p>
               </div>
             </main>
-            <altcha-widget challenge="/altcha/challenge" auto="onload" display="invisible" configuration='{"minDuration":800}'></altcha-widget>
+            <altcha-widget challenge="{{encodedBasePath}}/altcha/challenge" data-verify-url="{{encodedBasePath}}/altcha/verify" auto="onload" display="invisible" configuration='{"minDuration":800}'></altcha-widget>
             <noscript><style nonce="{{nonce}}">#gate { display: none; }</style><p class="gate">{{LayoutProvider.HtmlEncode(l.AltchaGateNoScript)}}</p></noscript>
             <script nonce="{{nonce}}">
                 (function () {
@@ -176,14 +204,15 @@ public static class AltchaGate
                     gate.classList.add("is-error");
                 }
 
-                document.querySelector("altcha-widget").addEventListener("statechange", function (ev) {
+                var widget = document.querySelector("altcha-widget");
+                widget.addEventListener("statechange", function (ev) {
                     var state = ev.detail.state;
                     if (state === "error") { fail(); return; }
                     if (state !== "verified") return;
 
                     var fd = new FormData();
                     fd.set("altcha", ev.detail.payload);
-                    fetch("/altcha/verify", { method: "POST", body: fd, credentials: "same-origin" })
+                    fetch(widget.dataset.verifyUrl, { method: "POST", body: fd, credentials: "same-origin" })
                     .then(function (r) { if (r.ok) { location.reload(); } else { fail(); } })
                     .catch(fail);
                 });
@@ -193,14 +222,6 @@ public static class AltchaGate
             """;
     }
 
-    private static string ThemeInitScript(string nonce) => $"<script nonce=\"{nonce}\">(function(){{"
-        + "function apply(){try{var t=localStorage.getItem('warden-theme');var r=document.documentElement;"
-        + "if(t==='dark'||t==='light'){r.setAttribute('data-theme',t);r.style.colorScheme=t;}"
-        + "else{r.removeAttribute('data-theme');r.style.colorScheme='';}"
-        + "}catch(e){}}"
-        + "apply();"
-        + "window.addEventListener('pageshow',function(e){if(e.persisted)apply();});"
-        + "})()</script>";
 }
 
 internal sealed class AltchaInMemoryStore : IAltchaChallengeStore

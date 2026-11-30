@@ -20,14 +20,7 @@ internal static class AltchaEndpoints
         if (!result.IsValid)
             return Results.BadRequest();
 
-        context.Response.Cookies.Append(AltchaGate.CookieName, AltchaGate.IssueSessionCookieValue(context), new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = context.Request.IsHttps,
-            SameSite = SameSiteMode.Lax,
-            MaxAge = AltchaGate.SessionLifetime(context),
-            Path = "/",
-        });
+        AltchaGate.IssueSessionCookie(context);
         return Results.Ok();
     }
 }

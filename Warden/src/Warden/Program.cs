@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder.Extensions;
 using System.IO.Compression;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -257,8 +258,9 @@ try
 
     app.UseForwardedHeaders();
 
+    // Keep endpoint routing after static files so the catch-all cannot shadow mounted assets.
     if (basePath.Length > 0)
-        app.UsePathBase(basePath);
+        app.UseMiddleware<UsePathBaseMiddleware>(new PathString(basePath));
 
     app.UseSecurityHeaders(customCsp);
     app.UseResponseCompression();

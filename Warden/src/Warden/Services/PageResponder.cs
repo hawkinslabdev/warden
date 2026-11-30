@@ -177,6 +177,10 @@ public sealed class PageResponder
     public Task Write404Async(HttpContext context)
     {
         var config = _content.SiteConfig;
+        var selection = ThemeSelection.Resolve(_theme, _settings.CliTheme, config?.Theme);
+        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+        context.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildNonceCsp(
+            _settings.CustomCsp ?? SecurityHeaders.DefaultCsp, nonce);
         context.Response.StatusCode = 404;
         context.Response.ContentType = "text/html; charset=utf-8";
         return context.Response.WriteAsync(
@@ -184,13 +188,17 @@ public sealed class PageResponder
                 LayoutProvider.HtmlEncode,
                 _settings.BasePath,
                 Config.ResolveLocale(config)?.Code ?? "en",
-                ThemeSelection.Resolve(_theme, _settings.CliTheme, config?.Theme).Theme));
+                selection.Theme, selection.Mode, nonce));
     }
 
     // themed page; no exception leaks out.
     public Task Write500Async(HttpContext context)
     {
         var config = _content.SiteConfig;
+        var selection = ThemeSelection.Resolve(_theme, _settings.CliTheme, config?.Theme);
+        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+        context.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildNonceCsp(
+            _settings.CustomCsp ?? SecurityHeaders.DefaultCsp, nonce);
         context.Response.StatusCode = 500;
         context.Response.ContentType = "text/html; charset=utf-8";
         return context.Response.WriteAsync(
@@ -198,6 +206,6 @@ public sealed class PageResponder
                 LayoutProvider.HtmlEncode,
                 _settings.BasePath,
                 Config.ResolveLocale(config)?.Code ?? "en",
-                ThemeSelection.Resolve(_theme, _settings.CliTheme, config?.Theme).Theme));
+                selection.Theme, selection.Mode, nonce));
     }
 }

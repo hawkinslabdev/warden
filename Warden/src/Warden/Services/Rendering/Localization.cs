@@ -38,6 +38,8 @@ public sealed class Localization
         ["statusBannerDown"] = "Down: {0}",
         ["statusBannerDegraded"] = "Degraded: {0}",
         ["statusBannerMaintenance"] = "Maintenance: {0}",
+        ["statusBannerNoData"] = "No recent data: {0}",
+        ["statusBannerPaused"] = "Monitoring paused: Warden can't reach the network",
         ["statusLastChecked"] = "Last checked {0}",
         ["statusOperational"] = "Operational",
         ["statusDown"] = "Down",
@@ -206,6 +208,8 @@ public sealed class Localization
     public string StatusBannerDown(string names) => Format("statusBannerDown", names);
     public string StatusBannerDegraded(string names) => Format("statusBannerDegraded", names);
     public string StatusBannerMaintenance(string names) => Format("statusBannerMaintenance", names);
+    public string StatusBannerNoData(string names) => Format("statusBannerNoData", names);
+    public string StatusBannerPaused => this["statusBannerPaused"];
     public string StatusLastChecked(string when) => Format("statusLastChecked", when);
     public string StatusOperational => this["statusOperational"];
     public string StatusDown => this["statusDown"];

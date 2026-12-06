@@ -73,10 +73,12 @@ internal static class StatusEndpoints
         var l = Localization.Current;
         var allMonitorIds = targets.Select(t => t.Id).ToList();
         // the banner always reads live health, even while a past day is filtered - only the monitor badges below travel back in time
+        var expectedInterval = TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds));
+        var staleAfter = StaleAfter(expectedInterval);
         var liveIncidentMonitorIds = IncidentContent.ActiveIncidentMonitorIds(pages, DateTimeOffset.UtcNow, allMonitorIds);
         var liveMaintainedIds = IncidentContent.ActiveMaintenanceMonitorIds(pages, DateTimeOffset.UtcNow, allMonitorIds);
         var liveStatuses = targets.Select(t =>
-            (t.Name, Status: IncidentContent.StatusOverride(t.Id, liveIncidentMonitorIds, liveMaintainedIds) ?? LatestStatus(store, t.Id))).ToList();
+            (t.Name, Status: IncidentContent.StatusOverride(t.Id, liveIncidentMonitorIds, liveMaintainedIds) ?? LatestStatus(store, t.Id, staleAfter))).ToList();
 
         var incidentMonitorIds = filterDay.HasValue
             ? IncidentContent.IncidentMonitorIdsOnDay(pages, filterDay.Value, allMonitorIds)
@@ -89,10 +91,9 @@ internal static class StatusEndpoints
         var historyDays = Math.Clamp(monitoring?.HistoryDays ?? HistoryDays, 1, MaxHistoryDays);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var incidentDays = IncidentContent.IncidentDays(pages, today.AddDays(-(historyDays - 1)), today, allMonitorIds);
-        var expectedInterval = TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds));
         var statuses = targets.ToDictionary(t => t.Id, t =>
             IncidentContent.StatusOverride(t.Id, incidentMonitorIds, maintainedIds)
-            ?? (filterDay.HasValue ? DayStatus(store, t.Id, filterDay.Value, degradedBelowPercent) : LatestStatus(store, t.Id)));
+            ?? (filterDay.HasValue ? DayStatus(store, t.Id, filterDay.Value, degradedBelowPercent) : LatestStatus(store, t.Id, staleAfter)));
         var linkedMonitorIds = new HashSet<string>(incidentMonitorIds.Keys, StringComparer.Ordinal);
         linkedMonitorIds.UnionWith(maintainedIds);
 
@@ -103,7 +104,7 @@ internal static class StatusEndpoints
         var sb = new System.Text.StringBuilder();
         // past days never change, so only live views refresh
         int? refreshSeconds = filterDay is null ? Math.Max(60, (int)expectedInterval.TotalSeconds) : null;
-        AppendBanner(sb, l, liveStatuses, targets.Select(t => store.GetLatest(t.Id)?.Timestamp).Max(), refreshSeconds);
+        AppendBanner(sb, l, liveStatuses, targets.Select(t => store.GetLatest(t.Id)?.Timestamp).Max(), refreshSeconds, store.ConnectivityLostAt is not null);
 
         if (showOverallUptime)
             AppendOverallUptime(sb, l, store, targets, expectedInterval, historyDays);
@@ -123,15 +124,19 @@ internal static class StatusEndpoints
     }
 
     // worst live state sets the verdict
-    internal static void AppendBanner(System.Text.StringBuilder sb, Localization l, IReadOnlyList<(string Name, MonitorStatus Status)> statuses, DateTimeOffset? lastChecked, int? refreshSeconds = null)
+    internal static void AppendBanner(System.Text.StringBuilder sb, Localization l, IReadOnlyList<(string Name, MonitorStatus Status)> statuses, DateTimeOffset? lastChecked, int? refreshSeconds = null, bool offline = false)
     {
-        var tone = statuses.Any(s => s.Status == MonitorStatus.Down) ? MonitorStatus.Down
+        var paused = offline || (lastChecked is not null && statuses.Count > 0 && statuses.All(s => s.Status == MonitorStatus.Unknown));
+        var tone = paused ? MonitorStatus.Unknown
+            : statuses.Any(s => s.Status == MonitorStatus.Down) ? MonitorStatus.Down
             : statuses.Any(s => s.Status == MonitorStatus.Degraded) ? MonitorStatus.Degraded
             : statuses.Any(s => s.Status == MonitorStatus.Maintenance) ? MonitorStatus.Maintenance
+            : lastChecked is not null && statuses.Any(s => s.Status == MonitorStatus.Unknown) ? MonitorStatus.Unknown
             : MonitorStatus.Up;
         var names = string.Join(", ", statuses.Where(s => s.Status == tone).Select(s => s.Name));
         var title = tone switch
         {
+            MonitorStatus.Unknown => paused ? l.StatusBannerPaused : l.StatusBannerNoData(names),
             MonitorStatus.Down => l.StatusBannerDown(names),
             MonitorStatus.Degraded => l.StatusBannerDegraded(names),
             MonitorStatus.Maintenance => l.StatusBannerMaintenance(names),
@@ -421,8 +426,13 @@ internal static class StatusEndpoints
         return sb.ToString();
     }
 
-    private static MonitorStatus LatestStatus(HeartbeatStore store, string monitorId) =>
-        store.GetLatest(monitorId) is { } beat ? (beat.Data.Up ? MonitorStatus.Up : MonitorStatus.Down) : MonitorStatus.Unknown;
+    internal static TimeSpan StaleAfter(TimeSpan expectedInterval) =>
+        expectedInterval * 3 + TimeSpan.FromSeconds(MonitorScheduler.CheckTimeoutSeconds);
+
+    internal static MonitorStatus LatestStatus(HeartbeatStore store, string monitorId, TimeSpan staleAfter) =>
+        store.GetLatest(monitorId) is { } beat && beat.Timestamp >= DateTimeOffset.UtcNow - staleAfter
+            ? (beat.Data.Up ? MonitorStatus.Up : MonitorStatus.Down)
+            : MonitorStatus.Unknown;
 
     private static DailyStatus? DayEntry(HeartbeatStore store, string monitorId, DateOnly day, double? degradedBelowPercent)
     {

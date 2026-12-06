@@ -2202,6 +2202,9 @@ h6 {
 .content .status-banner--maintenance {
     --tone: var(--status-maint);
 }
+.content .status-banner--unknown {
+    --tone: var(--text-muted);
+}
 .content .status-banner-title {
     display: flex;
     align-items: center;

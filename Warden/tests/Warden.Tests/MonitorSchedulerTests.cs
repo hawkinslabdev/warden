@@ -160,6 +160,62 @@ public sealed class MonitorSchedulerTransitionTests : IDisposable
         Assert.False(LatestUp);
     }
 
+    private const string Other = "https://other.test/";
+
+    private Task CycleTwo(MonitoringConfig config) =>
+        _scheduler.CheckAllAsync([new MonitorTarget("site", "Site", Site), new MonitorTarget("other", "Other", Other)], config, CancellationToken.None);
+
+    [Fact]
+    public async Task NoProbe_EveryHostFails_TreatedAsOwnOutage()
+    {
+        _net.Up.Clear();
+
+        await CycleTwo(Config());
+
+        Assert.Null(LatestUp);
+        Assert.Null(_store.GetLatest("other"));
+        Assert.Empty(_net.Webhooks);
+        Assert.NotNull(_store.ConnectivityLostAt);
+    }
+
+    [Fact]
+    public async Task NoProbe_OneHostFails_RecordedAsDown()
+    {
+        _net.Up.Add(Other);
+
+        await CycleTwo(Config());
+
+        Assert.False(LatestUp);
+        Assert.True(_store.GetLatest("other")?.Data.Up);
+        Assert.Null(_store.ConnectivityLostAt);
+    }
+
+    [Fact]
+    public async Task ConnectivityRestored_ClearsOutageAndRecordsAgain()
+    {
+        var hook = _net.Up.Contains(Hook);
+        _net.Up.Clear();
+        await CycleTwo(Config());
+
+        _net.Up.Add(Other);
+        if (hook) _net.Up.Add(Hook);
+        await CycleTwo(Config());
+
+        Assert.Null(_store.ConnectivityLostAt);
+        Assert.False(LatestUp);
+    }
+
+    [Fact]
+    public void LatestStatus_StaleBeat_IsUnknown()
+    {
+        var staleAfter = Warden.Endpoints.StatusEndpoints.StaleAfter(TimeSpan.FromSeconds(60));
+        _store.Record("site", DateTimeOffset.UtcNow - staleAfter - TimeSpan.FromMinutes(1), up: true, 10);
+        _store.Record("other", DateTimeOffset.UtcNow, up: true, 10);
+
+        Assert.Equal(MonitorStatus.Unknown, Warden.Endpoints.StatusEndpoints.LatestStatus(_store, "site", staleAfter));
+        Assert.Equal(MonitorStatus.Up, Warden.Endpoints.StatusEndpoints.LatestStatus(_store, "other", staleAfter));
+    }
+
     [Fact]
     public async Task DownWebhookUndelivered_RetriedUntilDelivered_ThenRecovery()
     {

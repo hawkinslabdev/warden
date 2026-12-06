@@ -129,6 +129,14 @@ public sealed class HeartbeatStore
         insert.ExecuteNonQuery();
     }
 
+    private long _connectivityLostTicks;
+
+    public DateTimeOffset? ConnectivityLostAt
+    {
+        get => Interlocked.Read(ref _connectivityLostTicks) is var ticks and > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+        set => Interlocked.Exchange(ref _connectivityLostTicks, value?.UtcTicks ?? 0);
+    }
+
     public HeartbeatRecord? GetLatest(string monitorId)
     {
         using var connection = Open();

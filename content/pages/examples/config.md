@@ -105,6 +105,7 @@ A config using most of them at once:
 | `incidentUrlPattern` | `"year"` gives every incident a `/incidents/{year}/{slug}/` URL, `"year-month"` gives `/incidents/{year}/{month}/{slug}/`, both taken from the incident's own `date`, regardless of which folder the file lives in. Unset (default) uses the file's own path under `content/incidents/` as-is. |
 | `maintenanceWindowDays`, `maintenanceMaxShown` | How far ahead and how many upcoming maintenance windows show. Defaults `14` and `10`. |
 | `webhooks` | `[{ "url": "...", "headers": { "Authorization": "Bearer ..." } }]`; sent as POST with JSON body (`monitorId`, `name`, `status`, `message`, `timestamp`) once per down/recovery transition, not on every check while a target stays down. `headers` is optional, for receivers that need auth. |
+| `connectivityUrls` | `["https://example.com/"]`; URLs Warden requests when a check fails, to tell its own lost connection apart from a real outage. Any HTTP response counts as connected. If none answer, failed checks are not recorded and the status page shows "Monitoring paused". Unset: Warden treats every check failing at once, across two or more hosts, as its own outage. |
 | `targets` | The list of monitors, covered below. |
 
 ### Target fields

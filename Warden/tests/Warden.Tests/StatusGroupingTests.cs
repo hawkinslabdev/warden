@@ -131,6 +131,40 @@ public sealed class StatusGroupingTests : IDisposable
         Assert.DoesNotContain("status-banner-meta", html);
     }
 
+    [Fact]
+    public void Banner_Offline_ShowsPausedInNeutralTone()
+    {
+        var sb = new System.Text.StringBuilder();
+        StatusEndpoints.AppendBanner(sb, Localization.Current, [("Blog", MonitorStatus.Down)], DateTimeOffset.UtcNow, offline: true);
+        Assert.Contains("status-banner--unknown", sb.ToString());
+        Assert.Contains(">" + Warden.Services.Layout.LayoutProvider.HtmlEncode(Localization.Current.StatusBannerPaused) + "</h1>", sb.ToString());
+    }
+
+    [Fact]
+    public void Banner_EveryMonitorStale_ShowsPaused()
+    {
+        var sb = new System.Text.StringBuilder();
+        StatusEndpoints.AppendBanner(sb, Localization.Current, [("Blog", MonitorStatus.Unknown), ("S3", MonitorStatus.Unknown)], DateTimeOffset.UtcNow);
+        Assert.Contains(">" + Warden.Services.Layout.LayoutProvider.HtmlEncode(Localization.Current.StatusBannerPaused) + "</h1>", sb.ToString());
+    }
+
+    [Fact]
+    public void Banner_SomeMonitorsStale_NamesThem()
+    {
+        var sb = new System.Text.StringBuilder();
+        StatusEndpoints.AppendBanner(sb, Localization.Current, [("Blog", MonitorStatus.Up), ("S3", MonitorStatus.Unknown)], DateTimeOffset.UtcNow);
+        Assert.Contains("status-banner--unknown", sb.ToString());
+        Assert.Contains(">No recent data: S3</h1>", sb.ToString());
+    }
+
+    [Fact]
+    public void Banner_BeforeFirstCheck_StaysOperational()
+    {
+        var sb = new System.Text.StringBuilder();
+        StatusEndpoints.AppendBanner(sb, Localization.Current, [("Blog", MonitorStatus.Unknown)], lastChecked: null);
+        Assert.Contains("status-banner--up", sb.ToString());
+    }
+
     // a monitor with zero heartbeats must say so plainly, not silently drop the uptime line
     [Fact]
     public void UptimeLine_ShowsNoData_WhenMonitorHasNoHeartbeats()

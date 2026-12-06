@@ -43,6 +43,7 @@ internal static class ApiEndpoints
         var allMonitorIds = targets.Select(t => t.Id).ToList();
         var incidentMonitorIds = IncidentContent.ActiveIncidentMonitorIds(pages, now, allMonitorIds);
         var maintainedIds = IncidentContent.ActiveMaintenanceMonitorIds(pages, now, allMonitorIds);
+        var staleAfter = StatusEndpoints.StaleAfter(TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds)));
         var monitors = targets.Select(t =>
         {
             var latest = store.GetLatest(t.Id);
@@ -52,7 +53,12 @@ internal static class ApiEndpoints
                 MonitorStatus.Down => "down",
                 MonitorStatus.Maintenance => "maintenance",
                 MonitorStatus.Degraded => "degraded",
-                _ => latest is null ? "unknown" : latest.Data.Up ? "up" : "down",
+                _ => StatusEndpoints.LatestStatus(store, t.Id, staleAfter) switch
+                {
+                    MonitorStatus.Up => "up",
+                    MonitorStatus.Down => "down",
+                    _ => "unknown",
+                },
             };
             var uptime = store.GetUptime(t.Id, UptimeWindow);
             var pct = uptime?.Percent is { } p ? Math.Round(p, 2) : (double?)null;

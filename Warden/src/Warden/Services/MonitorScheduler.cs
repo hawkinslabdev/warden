@@ -24,7 +24,7 @@ public sealed class MonitorScheduler(
     public const string InsecureHttpClientName = "monitor-check-insecure";
     internal const int DefaultIntervalSeconds = 60;
     private const int DefaultRetentionDays = 30;
-    private const int CheckTimeoutSeconds = 10;
+    internal const int CheckTimeoutSeconds = 10;
     private const int MaxConcurrentChecks = 8;
 
     // never prune what the page renders (e.g. 30 or 90 days)
@@ -100,8 +100,7 @@ public sealed class MonitorScheduler(
         var webhookCooldown = WebhookCooldown(monitoring);
         var client = httpClientFactory.CreateClient(HttpClientName);
         var insecureClient = httpClientFactory.CreateClient(InsecureHttpClientName);
-        // probed once, only on failure
-        var uplink = new Lazy<Task<bool>>(() => UplinkUpAsync(monitoring?.ConnectivityUrls, client, cancellationToken));
+        var results = new ConcurrentBag<CheckResult>();
         await Parallel.ForEachAsync(
             targets,
             new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentChecks, CancellationToken = cancellationToken },
@@ -115,25 +114,56 @@ public sealed class MonitorScheduler(
                 try
                 {
                     var (up, error) = await CheckOneAsync(target, target.Insecure == true ? insecureClient : client, timeoutCts.Token);
-                    var elapsedMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
-                    if (up)
-                        await RecordUpAsync(target, timestamp, elapsedMs, webhooks, ct);
-                    else if (await uplink.Value)
-                        await RecordDownAsync(target, timestamp, elapsedMs, error, webhooks, webhookCooldown, ct);
-                    else
-                        LogUplinkDown(target, error);
+                    results.Add(new CheckResult(target, timestamp, (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, up, error));
                 }
                 catch (Exception ex) when (ex is HttpRequestException or SocketException or IOException or PingException
                     || (ex is OperationCanceledException && !ct.IsCancellationRequested))
                 {
-                    var elapsedMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
                     var message = ex is OperationCanceledException ? "timed out" : ex.Message;
-                    if (await uplink.Value)
-                        await RecordDownAsync(target, timestamp, elapsedMs, message, webhooks, webhookCooldown, ct);
-                    else
-                        LogUplinkDown(target, message);
+                    results.Add(new CheckResult(target, timestamp, (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, false, message));
                 }
             });
+
+        var online = await IsOnlineAsync(results, monitoring?.ConnectivityUrls, client, cancellationToken);
+        UpdateConnectivity(online);
+        foreach (var result in results)
+        {
+            if (result.Up)
+                await RecordUpAsync(result.Target, result.Timestamp, result.ElapsedMs, webhooks, cancellationToken);
+            else if (online)
+                await RecordDownAsync(result.Target, result.Timestamp, result.ElapsedMs, result.Error, webhooks, webhookCooldown, cancellationToken);
+            else
+                LogUplinkDown(result.Target, result.Error);
+        }
+    }
+
+    private readonly record struct CheckResult(MonitorTarget Target, DateTimeOffset Timestamp, int ElapsedMs, bool Up, string? Error);
+
+    private static async Task<bool> IsOnlineAsync(IReadOnlyCollection<CheckResult> results, List<string>? connectivityUrls, HttpClient client, CancellationToken ct)
+    {
+        if (results.All(r => r.Up))
+            return true;
+        if (connectivityUrls is { Count: > 0 })
+            return await UplinkUpAsync(connectivityUrls, client, ct);
+        return results.Any(r => r.Up) || results.Select(r => HostOf(r.Target)).Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2;
+    }
+
+    private static string HostOf(MonitorTarget target) =>
+        target.Host ?? (Uri.TryCreate(target.Url, UriKind.Absolute, out var uri) ? uri.Host : target.Id);
+
+    private void UpdateConnectivity(bool online)
+    {
+        var lostAt = store.ConnectivityLostAt;
+        if (online && lostAt is not null)
+        {
+            store.ConnectivityLostAt = null;
+            logger.LogInformation("Connectivity restored after {Duration}; recording checks again", DateTimeOffset.UtcNow - lostAt.Value);
+        }
+        else if (!online && lostAt is null)
+        {
+            store.ConnectivityLostAt = DateTimeOffset.UtcNow;
+            logger.LogWarning("Warden appears to be offline; failed checks are not recorded until connectivity returns");
+        }
     }
 
     // own outage says nothing about target

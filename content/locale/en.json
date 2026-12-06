@@ -19,6 +19,8 @@
   "statusBannerDown": "Down: {0}",
   "statusBannerDegraded": "Degraded: {0}",
   "statusBannerMaintenance": "Maintenance: {0}",
+  "statusBannerNoData": "No recent data: {0}",
+  "statusBannerPaused": "Monitoring paused: Warden can't reach the network",
   "statusLastChecked": "Last checked {0}",
   "statusOperational": "Operational",
   "statusDown": "Down",

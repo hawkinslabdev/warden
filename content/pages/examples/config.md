@@ -51,7 +51,7 @@ A config using most of them at once:
 | `titleTemplate` | Wraps `title` for the tab text, e.g. `":title · Acme"`. `:title` is the placeholder. |
 | `description` | The default meta description, used on any page that doesn't set its own. |
 | `brand` | Text shown next to the logo in the topbar. Falls back to `title`. |
-| `brandImage` | A logo image, replacing `brand` in the topbar. |
+| `brandImage` | A logo image shown before `brand` in the topbar. Defaults to the bundled `/warden.svg`; set `""` to show none. |
 | `image` | Default social preview image for pages that don't set their own `cover`. |
 | `favicon` | An emoji or an image path for the browser tab icon. |
 | `author` | The name in the `{author}` footer token. `organization`, `organisation`, and `owner` are aliases, checked in that order, ahead of `author`. |

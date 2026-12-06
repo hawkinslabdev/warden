@@ -18,7 +18,11 @@ public sealed class OledTheme : IWardenTheme
         ["--accent"] = "#0161EF",
         ["--accent-light"] = "#E8F0FE",
         ["--border"] = "rgba(0, 0, 0, 0.08)",
-        ["--code-bg"] = "#F6F8FA"
+        ["--code-bg"] = "#F6F8FA",
+        ["--status-ok"] = "#047857",
+        ["--status-warn"] = "#A15C07",
+        ["--status-down"] = "#C81E1E",
+        ["--status-maint"] = "#0161EF"
     };
 
     public IReadOnlyDictionary<string, string> DarkTokens { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -30,7 +34,11 @@ public sealed class OledTheme : IWardenTheme
         ["--accent"] = "#60A5FA",
         ["--accent-light"] = "#101418",
         ["--border"] = "rgba(255, 255, 255, 0.12)",
-        ["--code-bg"] = "#0D0D0D"
+        ["--code-bg"] = "#0D0D0D",
+        ["--status-ok"] = "#34D399",
+        ["--status-warn"] = "#FBBF24",
+        ["--status-down"] = "#F87171",
+        ["--status-maint"] = "#60A5FA"
     };
 
     public string ComponentCss => string.Empty;

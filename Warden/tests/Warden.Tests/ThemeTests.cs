@@ -34,6 +34,10 @@ public sealed class ThemeRegistryTests
     }
 
     [Fact]
+    public void Forest_KeepsTheFormerDefaultPalette() =>
+        Assert.Equal("#2E4A36", ThemeRegistry.Resolve("forest").LightTokens["--accent"]);
+
+    [Fact]
     public void All_NamesAreUniqueAndKebabCase()
     {
         var names = ThemeRegistry.All.Select(t => t.Name).ToList();
@@ -437,6 +441,6 @@ public sealed class ThemeResolutionTests
         var css = await client.GetStringAsync("/warden.css");
 
         Assert.Contains("class=\"theme-default\"", html, StringComparison.Ordinal);
-        Assert.Contains("--accent: #2E4A36;", css, StringComparison.Ordinal);
+        Assert.Contains("--accent: #5B3FB0;", css, StringComparison.Ordinal);
     }
 }

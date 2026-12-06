@@ -8,6 +8,7 @@ public static class ThemeRegistry
     public static IReadOnlyList<IWardenTheme> All { get; } =
     [
         new DefaultTheme(),
+        new ForestTheme(),
         new SolarizedTheme(),
         new MidnightTheme(),
         new OledTheme()

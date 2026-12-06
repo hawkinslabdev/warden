@@ -298,7 +298,7 @@ public sealed class LayoutProviderTests
             "Title", "<p>content</p>",
             null);
 
-        Assert.Contains("<span class=\"brand-mark\" aria-hidden=\"true\">\U0001F375</span>", html);
+        Assert.Contains("<img src=\"/warden.svg\" alt=\"\">", html);
     }
 
     [Fact]

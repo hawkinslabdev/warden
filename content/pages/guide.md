@@ -128,7 +128,7 @@ Copy `en.json` to `{code}.json` and translate the values. Missing keys fall back
 
 ### Customize the look
 
-Four themes are built in. Name one in `config.json`:
+Five themes are built in. Name one in `config.json`:
 
 ```json [content/config.json]
 {
@@ -138,7 +138,8 @@ Four themes are built in. Name one in `config.json`:
 
 | Name | Look |
 |---|---|
-| `default` | Warm paper and forest green. Used when you set nothing. |
+| `default` | Faint violet paper and a deep violet accent. Used when you set nothing. |
+| `forest` | Warm paper and forest green. |
 | `solarized` | Solarized base tones: warm paper by day, deep teal by night. |
 | `midnight` | White paper and bright blue by day; deep navy at night. |
 | `oled` | White paper and a true-black dark mode, so OLED screens turn every unlit pixel off. |

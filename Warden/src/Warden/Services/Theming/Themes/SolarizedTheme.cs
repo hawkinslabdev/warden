@@ -16,7 +16,11 @@ public sealed class SolarizedTheme : IWardenTheme
         ["--accent"] = "#0f6795",
         ["--accent-light"] = "#e9e2cd",
         ["--border"] = "#ddd6c1",
-        ["--code-bg"] = "#eee8d5"
+        ["--code-bg"] = "#eee8d5",
+        ["--status-ok"] = "#5b6b00",
+        ["--status-warn"] = "#8a5f00",
+        ["--status-down"] = "#c0281f",
+        ["--status-maint"] = "#0f6795"
     };
 
     public IReadOnlyDictionary<string, string> DarkTokens { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -28,7 +32,11 @@ public sealed class SolarizedTheme : IWardenTheme
         ["--accent"] = "#4aa3dc",
         ["--accent-light"] = "#0a3a47",
         ["--border"] = "#12414e",
-        ["--code-bg"] = "#04303c"
+        ["--code-bg"] = "#04303c",
+        ["--status-ok"] = "#a3b82a",
+        ["--status-warn"] = "#d6a31a",
+        ["--status-down"] = "#f47a70",
+        ["--status-maint"] = "#4aa3dc"
     };
 
     public string ComponentCss => """

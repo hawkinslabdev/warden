@@ -1,4 +1,4 @@
-# 🧿 Warden
+# <img src="Warden/src/Warden/wwwroot/warden.svg" width="28" height="28" alt=""> Warden
 
 [![License](https://img.shields.io/badge/license-EUPL%201.2-blue)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/hawkinslabdev/warden)](https://github.com/hawkinslabdev/warden/commits/main)
@@ -75,7 +75,7 @@ The zip includes a `web.config` for in-process hosting. Each release also includ
 - `/sitemap.xml` and `/robots.txt`
 - Atom feed of incidents and maintenance at `/incidents/feed.xml`
 - JSON status at `/api/status`
-- Four themes (`default`, `solarized`, `midnight`, `oled`), each with light and dark modes
+- Five themes (`default`, `forest`, `solarized`, `midnight`, `oled`), each with light and dark modes
 
 Incident `start` and `end` dates are ISO 8601. `2026-09-01T02:00:00Z` is UTC, `2026-09-01T04:00:00+02:00` uses that offset, and a plain `2026-09-01 04:00` is local time in the container's `TZ`.
 

@@ -11,7 +11,7 @@ public static class ThemeDefaults
         ["--alert-important"] = "#8250df",
         ["--alert-warning"] = "#9a6700",
         ["--alert-caution"] = "#cf222e",
-        // fixed across themes
+        // fallback; built-in themes tune these to their palette
         ["--status-ok"] = "#276C40",
         ["--status-warn"] = "#8A5C00",
         ["--status-down"] = "#B42318",

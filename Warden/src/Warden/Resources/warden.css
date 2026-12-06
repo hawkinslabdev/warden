@@ -1872,8 +1872,11 @@ h6 {
     align-items: center;
     gap: 0.5rem;
 }
+.brand-text {
+    text-box: trim-both cap alphabetic;
+}
 .brand img {
-    height: 1.4rem;
+    height: 1em;
     width: auto;
 }
 .site-nav-wrap {

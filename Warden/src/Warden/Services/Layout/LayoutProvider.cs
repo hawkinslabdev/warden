@@ -120,7 +120,7 @@ public static partial class LayoutProvider
             {timezoneWidgetHtml}
             {themeToggleHtml}
         </div>
-        <a class=""brand"" href=""{homeHref}"">{brandMarkHtml}{brandText ?? "Warden"}</a>
+        <a class=""brand"" href=""{homeHref}"">{brandMarkHtml}<span class=""brand-text"">{brandText ?? "Warden"}</span></a>
         {siteNavHtml}
     </header>
     <main class=""main-container"" id=""main-content"" tabindex=""-1"">

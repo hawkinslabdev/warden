@@ -6,8 +6,8 @@
   "culture": "en-GB",
   "theme": "default",
   "organization": "User",
-  "favicon": "🧿",
-  "brandImage": "",
+  "favicon": "/favicon.svg",
+  "brandImage": "/brand-image.svg",
   "scrollIndicator": true,
   "monitoring": {
     "intervalSeconds": 60,

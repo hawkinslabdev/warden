@@ -434,6 +434,6 @@ static string NormalizeBasePath(string? raw)
 static void LogApplicationBanner()
 {
     Log.Information("");
-    Log.Information("Warden - a markdown-driven uptime status page, built on .NET");
+    Log.Information("Warden - An uptime status monitor, built on .NET");
     Log.Information("");
 }

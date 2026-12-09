@@ -4,3 +4,9 @@ updates:
     directory: "/Warden"
     schedule:
       interval: "weekly"
+    # Hold new releases back so a hijacked version is caught before auto-merge
+    cooldown:
+      default-days: 3
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]

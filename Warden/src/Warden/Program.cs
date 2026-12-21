@@ -29,13 +29,13 @@ try
 
     Log.Logger = new LoggerConfiguration().ReadFrom.Configuration(config).CreateLogger();
     builder.Host.UseSerilog();
+    config.AddEnvironmentAliases(Environment.GetEnvironmentVariable);
 
     // docs
     var docsOptions = config.GetSection("Docs").Get<DocsOptions>() ?? new DocsOptions();
     var basePath = NormalizeBasePath(cliArgs.BasePath ?? docsOptions.BasePath);
     docsOptions = docsOptions with
     {
-        RootPath = Environment.GetEnvironmentVariable("DOCS_ROOT_PATH") ?? docsOptions.RootPath,
         BasePath = basePath,
         EnableHotReload = docsOptions.EnableHotReload && !isExport,
     };
@@ -63,15 +63,9 @@ try
         });
 
     // git sync
-    var gitSyncOptions = new GitSyncOptions
-    {
-        Enabled = Environment.GetEnvironmentVariable("GIT_ENABLED") is "true" or "1",
-        Url = Environment.GetEnvironmentVariable("GIT_URL"),
-        Username = Environment.GetEnvironmentVariable("GIT_USERNAME"),
-        Password = Environment.GetEnvironmentVariable("GIT_PASSWORD"),
-        Root = Environment.GetEnvironmentVariable("GIT_ROOT"),
-        Cron = Environment.GetEnvironmentVariable("GIT_CRON")?.Trim().Trim('"', '\'') ?? "*/5 * * * *",
-    };
+    var gitSyncOptions = config.GetSection("Git").Get<GitSyncOptions>() ?? new GitSyncOptions();
+    // compose passes `- GIT_CRON="*/5 * * * *"` with the quotes still on
+    gitSyncOptions = gitSyncOptions with { Cron = gitSyncOptions.Cron.Trim().Trim('"', '\'') };
     var usingGitRoot = !string.IsNullOrWhiteSpace(gitSyncOptions.Root);
     var gitRoot = usingGitRoot
         ? Path.GetFullPath(gitSyncOptions.Root!).Replace(Path.DirectorySeparatorChar, '/')
@@ -149,7 +143,7 @@ try
     builder.Services.Configure<ForwardedHeadersOptions>(options => ForwardedHeaderSetup.Configure(options, proxyOptions));
 
     if (adminEnabled && !proxyOptions.TrustAny && proxyOptions.Trusted.Length == 0 && !authOptions.IsLoopbackIssuer)
-        Log.Warning("Admin panel is on but no proxy is trusted, so https is not detected behind a reverse proxy and the session cookie is sent without Secure. Set Proxy__Trusted__0 to your proxy's IP or CIDR");
+        Log.Warning("Admin panel is on but no proxy is trusted, so https is not detected behind a reverse proxy and the session cookie is sent without Secure. Set PROXY_TRUSTED to your proxy's IP or CIDR");
 
     // altcha
     var altchaOptions = config.GetSection("Altcha").Get<AltchaOptions>() ?? new AltchaOptions();
@@ -244,7 +238,7 @@ try
     }
 
     if (!app.Environment.IsDevelopment() && app.Services.GetRequiredService<PageRequestSettings>().PublicBaseUrl is null)
-        Log.Warning("PublicBaseUrl is not set; canonical URLs and robots.txt use the request's Host header. Set PublicBaseUrl=https://your-host in production");
+        Log.Warning("PUBLIC_BASE_URL is not set; canonical URLs and robots.txt use the request's Host header. Set PUBLIC_BASE_URL=https://your-host in production");
 
     // before content service renders
     await app.Services.GetRequiredService<ISyntaxHighlighter>().InitializeAsync(CancellationToken.None);
@@ -342,7 +336,7 @@ try
     // run
     var urls = app.Urls.Count > 0
         ? [.. app.Urls]
-        : (Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? config["urls"] ?? "http://localhost:5000").Split(';');
+        : (config["urls"] ?? "http://localhost:5000").Split(';');
 
     if (!PortAvailabilityChecker.TryEnsureUrlsAvailable(urls, out var conflictingPort))
     {

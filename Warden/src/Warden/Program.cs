@@ -217,6 +217,7 @@ try
         options.AddPolicy(RateLimitPolicies.Api, PerIp(30));
         options.AddPolicy(RateLimitPolicies.Auth, PerIp(30));
         options.AddPolicy(RateLimitPolicies.Admin, PerIp(120));
+        options.AddPolicy(RateLimitPolicies.Altcha, PerIp(60));
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     });
 
@@ -256,7 +257,8 @@ try
     if (basePath.Length > 0)
         app.UseMiddleware<UsePathBaseMiddleware>(new PathString(basePath));
 
-    app.UseSecurityHeaders(customCsp);
+    app.UseSecurityHeaders(customCsp, app.Services.GetRequiredService<PageRequestSettings>()
+        .PublicBaseUrl?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ?? false);
     app.UseResponseCompression();
 
     // static files
@@ -264,13 +266,14 @@ try
     if (Directory.Exists(defaultWebRoot) && Directory.Exists(webRootPath))
         app.UseStaticFiles(new StaticFileOptions
         {
-            FileProvider = new CompositeFileProvider(new PhysicalFileProvider(webRootPath), new PhysicalFileProvider(defaultWebRoot))
+            FileProvider = new CompositeFileProvider(new PhysicalFileProvider(webRootPath), new PhysicalFileProvider(defaultWebRoot)),
+            OnPrepareResponse = SandboxSvg
         });
     else
-        app.UseStaticFiles();
+        app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = SandboxSvg });
 
     if (usingGitRoot)
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = new ContentLinks.NoLinkFileProvider(themeDir), RequestPath = "/theme" });
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = new ContentLinks.NoLinkFileProvider(themeDir), RequestPath = "/theme", OnPrepareResponse = SandboxSvg });
 
     var assetsDir = Path.Combine(Path.GetFullPath(docsOptions.RootPath), "assets");
     AssetVersioning.Current = new AssetVersioning(assetsDir);
@@ -288,9 +291,7 @@ try
                         ? "public,max-age=31536000,immutable"
                         : "no-cache";
 
-                // svg can run inline script
-                if (ctx.File.Name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-                    ctx.Context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+                SandboxSvg(ctx);
             }
         });
 
@@ -372,6 +373,13 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
+}
+
+// An .svg navigated to directly runs its own inline script in this origin; the page nonce never reaches static responses.
+static void SandboxSvg(Microsoft.AspNetCore.StaticFiles.StaticFileResponseContext ctx)
+{
+    if (ctx.File.Name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+        ctx.Context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 }
 
 static bool IsWritable(string dir)

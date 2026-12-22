@@ -16,7 +16,7 @@ An environment variable overrides the matching `appsettings.json` value. Each se
 | `ASPNETCORE_URLS` | `http://localhost:5000` | Address and port. The Docker image sets `http://+:8080`. |
 | `ASPNETCORE_ENVIRONMENT` | `Production` | `Development` logs more. |
 | `TZ` | `UTC` | Server time zone (IANA name, e.g. `Europe/Amsterdam`). Used for log and cron timestamps, for incident dates written without an offset, and reported in `/api`'s `tz` field. Heartbeat history is always stored in UTC. |
-| `PUBLIC_BASE_URL` | none | The origin readers use, e.g. `https://status.example.com`. Used for canonical URLs, feeds and `robots.txt`. Without it, the request's `Host` header is used. |
+| `PUBLIC_BASE_URL` | none | The origin readers use, e.g. `https://status.example.com`. Used for canonical URLs, feeds, the sitemap and `robots.txt`. An `https` value also turns on HSTS. Without it, the request's `Host` header is used. |
 | `ALLOWED_HOSTS` | `*` | Hostnames the server accepts. Set it to the same host as `PUBLIC_BASE_URL`. |
 | `PROXY_TRUSTED` | none | Comma-separated proxy IPs or CIDR networks allowed to set `X-Forwarded-For`. |
 | `PROXY_TRUST_ANY` | `false` | Trusts the forwarded header from any caller. |
@@ -78,7 +78,7 @@ It answers `503` with `"status": "empty"` when no content has been built. Point 
 
 ## Bot protection
 
-Puts every page behind a self-hosted [ALTCHA](https://altcha.org) proof-of-work challenge, similar to Cloudflare's "Just a moment..." screen but without fingerprinting. Off by default. `/health` and `/api` stay reachable either way.
+Puts every page behind a self-hosted [ALTCHA](https://altcha.org) proof-of-work challenge, similar to Cloudflare's "Just a moment..." screen but without fingerprinting. Off by default. `/health` and `/api` stay reachable either way, and so do static files under `/assets` and `/theme`. Unsolved pages answer `503` with a `Retry-After` header. The challenge itself is limited to 60 requests a minute per IP.
 
 ```json [appsettings.json]
 {

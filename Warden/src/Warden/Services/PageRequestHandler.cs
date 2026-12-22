@@ -191,7 +191,8 @@ public sealed class PageRequestHandler
             || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
         // Browsers read '\' as '/' and drop tabs/newlines, so "/\evil.example" would leave the origin as a "relative" target.
-        if (!isAbsolute && target.Any(ch => ch == '\\' || char.IsControl(ch) || char.IsWhiteSpace(ch)))
+        if (!isAbsolute && (target.StartsWith("//", StringComparison.Ordinal)
+            || target.Any(ch => ch == '\\' || char.IsControl(ch) || char.IsWhiteSpace(ch))))
         {
             Serilog.Log.Warning("Redirect to {Target} is not a plain site path; the page rendered instead", target);
             return false;

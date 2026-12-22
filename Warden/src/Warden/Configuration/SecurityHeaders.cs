@@ -21,7 +21,7 @@ public static class SecurityHeaders
     public static Task Apply(HttpContext context, Func<Task> next) =>
         Apply(context, next, DefaultCsp);
 
-    public static Task Apply(HttpContext context, Func<Task> next, string contentSecurityPolicy)
+    public static Task Apply(HttpContext context, Func<Task> next, string contentSecurityPolicy, bool publicHttps = false)
     {
         context.Response.Headers.XContentTypeOptions = "nosniff";
         context.Response.Headers.XFrameOptions = "DENY";
@@ -33,7 +33,8 @@ public static class SecurityHeaders
         context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-site";
         context.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
 
-        if (context.Request.IsHttps)
+        // publicHttps covers a TLS proxy that is not in Proxy:Trusted; browsers ignore HSTS over plain http.
+        if (context.Request.IsHttps || publicHttps)
             context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
 
         return next();
@@ -64,9 +65,9 @@ public static class SecurityHeaders
 
 public static class SecurityHeadersExtensions
 {
-    public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app, string? contentSecurityPolicy = null)
+    public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app, string? contentSecurityPolicy = null, bool publicHttps = false)
     {
         var csp = contentSecurityPolicy ?? SecurityHeaders.DefaultCsp;
-        return app.Use((context, next) => SecurityHeaders.Apply(context, next, csp));
+        return app.Use((context, next) => SecurityHeaders.Apply(context, next, csp, publicHttps));
     }
 }

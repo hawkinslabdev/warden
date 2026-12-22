@@ -57,7 +57,7 @@ public static class ThemeProvider
             ? LayoutProvider.ResolveAssetUrl(configured, basePath)
             : (File.Exists(Path.Combine(themeDir, "custom.css")) ? $"{basePath}/theme/custom.css" : null);
         return url is { Length: > 0 }
-            ? $"<link rel=\"stylesheet\" href=\"{url}\">"
+            ? $"<link rel=\"stylesheet\" href=\"{LayoutProvider.HtmlEncode(url)}\">"
             : string.Empty;
     }
 
@@ -67,7 +67,7 @@ public static class ThemeProvider
             ? LayoutProvider.ResolveAssetUrl(configured, basePath)
             : (File.Exists(Path.Combine(themeDir, "custom.js")) ? $"{basePath}/theme/custom.js" : null);
         return url is { Length: > 0 }
-            ? $"<script defer src=\"{url}\"></script>"
+            ? $"<script defer src=\"{LayoutProvider.HtmlEncode(url)}\"></script>"
             : string.Empty;
     }
 
@@ -92,6 +92,7 @@ public static class ThemeProvider
     private static void AddVar(List<string> vars, string name, string? value)
     {
         if (value is { Length: > 0 })
-            vars.Add($"    {name}: {value};");
+            // CSS-escaped, so a value cannot spell </style> and close the block.
+            vars.Add($"    {name}: {value.Replace("<", "\\3C ")};");
     }
 }

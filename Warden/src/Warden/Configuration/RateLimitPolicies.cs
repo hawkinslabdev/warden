@@ -11,4 +11,7 @@ internal static class RateLimitPolicies
     // Its own bucket, deliberately not Admin's. Sharing one meant a flood of /auth/login spent the
     // same budget a signed-in operator needs for /admin/settings, so anyone could lock the panel out.
     public const string Auth = "auth-limit";
+
+    // Its own bucket: a solve costs two requests, and must not eat into the search or API budget
+    public const string Altcha = "altcha-limit";
 }

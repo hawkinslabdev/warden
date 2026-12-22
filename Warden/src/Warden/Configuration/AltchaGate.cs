@@ -117,6 +117,7 @@ public static class AltchaGate
 
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        context.Response.Headers.RetryAfter = "3600";
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store";
         // Drops 'unsafe-inline' on this gate: an XSS elsewhere can't script its way past the challenge without the nonce.
@@ -227,11 +228,27 @@ public static class AltchaGate
 internal sealed class AltchaInMemoryStore : IAltchaChallengeStore
 {
     private readonly ConcurrentDictionary<string, DateTimeOffset> _stored = new();
+    private long _nextSweepTicks;
 
     public Task Store(string challenge, DateTimeOffset expiryUtc)
     {
         _stored[challenge] = expiryUtc;
+        Sweep();
         return Task.CompletedTask;
+    }
+
+    // At most one full pass a minute; without it, a challenge that is never looked up again stays forever.
+    private void Sweep()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var due = Interlocked.Read(ref _nextSweepTicks);
+        if (now.UtcTicks < due
+            || Interlocked.CompareExchange(ref _nextSweepTicks, now.AddMinutes(1).UtcTicks, due) != due)
+            return;
+
+        foreach (var (challenge, expiryUtc) in _stored)
+            if (expiryUtc <= now)
+                _stored.TryRemove(challenge, out _);
     }
 
     public Task<bool> Exists(string challenge)

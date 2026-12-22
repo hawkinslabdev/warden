@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Warden.Configuration;
 using Warden.Models;
 using Warden.Services;
+using Warden.Services.Layout;
 using Warden.Services.Rendering;
 
 namespace Warden.Endpoints;
@@ -38,6 +39,7 @@ internal static class SeoEndpoints
     {
         VaryOnHost(context, settings);
         var basePath = settings.BasePath;
+        var origin = LayoutProvider.HtmlEncode(settings.Origin(context));
         var config = content.SiteConfig;
         var pages = await content.GetAllPagesAsync(context.RequestAborted);
 
@@ -47,14 +49,14 @@ internal static class SeoEndpoints
 
         var noIndex = config?.NoIndex;
         if (!(noIndex?.Status ?? false))
-            sb.AppendLine($"  <url><loc>{UrlPaths.Href(basePath, "")}</loc><priority>1.0</priority></url>");
+            sb.AppendLine($"  <url><loc>{origin}{UrlPaths.Href(basePath, "")}</loc><priority>1.0</priority></url>");
 
         foreach (var page in pages.Where(p => p.InSitemap && !p.NoIndex && !(noIndex?.Pages ?? false) && p.Path.StartsWith("pages/", StringComparison.Ordinal)))
         {
             var slug = page.Path["pages/".Length..];
             if (slug.Length == 0) continue;
             var lastMod = (page.LastModified ?? DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            sb.AppendLine($"  <url><loc>{UrlPaths.Href(basePath, slug)}</loc><lastmod>{lastMod}</lastmod><priority>0.5</priority></url>");
+            sb.AppendLine($"  <url><loc>{origin}{UrlPaths.Href(basePath, slug)}</loc><lastmod>{lastMod}</lastmod><priority>0.5</priority></url>");
         }
 
         sb.AppendLine("</urlset>");

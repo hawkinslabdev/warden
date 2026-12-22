@@ -7,7 +7,7 @@ internal static class AltchaEndpoints
 {
     public static IEndpointRouteBuilder MapAltchaEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/altcha");
+        var group = app.MapGroup("/altcha").RequireRateLimiting(RateLimitPolicies.Altcha);
         group.MapGet("/challenge", (AltchaService service) => Results.Json(service.Generate()));
         group.MapPost("/verify", VerifyAsync);
         return app;

@@ -34,6 +34,7 @@ public sealed class SymlinkAndRedirectTests : IDisposable
     [Theory]
     [InlineData("/\\evil.example", false)]
     [InlineData("\\evil.example", false)]
+    [InlineData("//evil.example", false)]
     [InlineData("/\t/evil.example", false)]
     [InlineData("/guide/", true)]
     public void RelativeRedirect_ThatCouldLeaveOrigin_IsRefused(string target, bool allowed)

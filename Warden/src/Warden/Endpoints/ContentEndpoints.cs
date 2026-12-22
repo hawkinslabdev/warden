@@ -42,8 +42,6 @@ internal static class ContentEndpoints
         if (view == true)
             return Results.File(filePath, "text/plain; charset=utf-8", lastModified: lastModified, entityTag: etag);
 
-        var filename = Path.GetFileName(relPath);
-        context.Response.Headers.ContentDisposition = $"attachment; filename=\"{filename}\"";
-        return Results.File(filePath, "text/markdown; charset=utf-8", lastModified: lastModified, entityTag: etag);
+        return Results.File(filePath, "text/markdown; charset=utf-8", Path.GetFileName(relPath), lastModified: lastModified, entityTag: etag);
     }
 }

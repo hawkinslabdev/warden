@@ -14,8 +14,8 @@
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageVersion Include="Serilog.AspNetCore" Version="11.0.1" />
     <PackageVersion Include="SSH.NET" Version="2026.0.1" />
-    <PackageVersion Include="TextMateSharp" Version="3.0.1" />
-    <PackageVersion Include="TextMateSharp.Grammars" Version="3.0.1" />
+    <PackageVersion Include="TextMateSharp" Version="3.0.2" />
+    <PackageVersion Include="TextMateSharp.Grammars" Version="3.0.2" />
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup>

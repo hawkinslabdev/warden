@@ -176,6 +176,22 @@ public sealed class HeartbeatStoreTests : IDisposable
     }
 
     [Fact]
+    public void Aggregates_ReflectNewAndDeletedHeartbeats()
+    {
+        _store.Record("site", DateTimeOffset.UtcNow, up: true, 100);
+        Assert.Equal(MonitorStatus.Up, _store.GetDailyStatus("site", 1)[0].Status);
+        Assert.Equal(100, _store.GetResponseTimeHistory("site", 1)[0].AvgResponseMs);
+
+        _store.Record("site", DateTimeOffset.UtcNow, up: false, 300);
+        Assert.Equal(MonitorStatus.Degraded, _store.GetDailyStatus("site", 1)[0].Status);
+        Assert.Equal(200, _store.GetResponseTimeHistory("site", 1)[0].AvgResponseMs);
+
+        _store.DeleteFor("site");
+        Assert.Equal(MonitorStatus.Unknown, _store.GetDailyStatus("site", 1)[0].Status);
+        Assert.Null(_store.GetUptime("site", TimeSpan.FromDays(1)));
+    }
+
+    [Fact]
     public void GetDailyStatus_MarksTodayDown_WhenEveryHeartbeatWasDown()
     {
         var now = DateTimeOffset.UtcNow;

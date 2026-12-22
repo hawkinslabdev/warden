@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Warden.Configuration;
@@ -127,6 +128,31 @@ public sealed class HeartbeatStore
         insert.Parameters.AddWithValue("$timestamp", timestamp.ToString("O"));
         insert.Parameters.AddWithValue("$data", payload);
         insert.ExecuteNonQuery();
+        Interlocked.Increment(ref _version);
+    }
+
+    private static readonly TimeSpan AggregateLifetime = TimeSpan.FromMinutes(1);
+    private readonly Lock _aggregatesLock = new();
+    private readonly Dictionary<object, object?> _aggregates = [];
+    private long _version;
+    private long _aggregatesVersion;
+    private long _aggregatesCreatedAt;
+
+    private T Cached<T>(object key, Func<T> compute)
+    {
+        lock (_aggregatesLock)
+        {
+            var version = Interlocked.Read(ref _version);
+            if (version != _aggregatesVersion || Stopwatch.GetElapsedTime(_aggregatesCreatedAt) > AggregateLifetime)
+            {
+                _aggregates.Clear();
+                _aggregatesVersion = version;
+                _aggregatesCreatedAt = Stopwatch.GetTimestamp();
+            }
+            if (!_aggregates.TryGetValue(key, out var value))
+                _aggregates[key] = value = compute();
+            return (T)value!;
+        }
     }
 
     private long _connectivityLostTicks;
@@ -147,7 +173,10 @@ public sealed class HeartbeatStore
         return reader.Read() ? ReadRecord(reader, monitorId) : null;
     }
 
-    public List<DailyStatus> GetDailyStatus(string monitorId, int days, double? degradedBelowPercent = null)
+    public IReadOnlyList<DailyStatus> GetDailyStatus(string monitorId, int days, double? degradedBelowPercent = null) =>
+        Cached((nameof(GetDailyStatus), monitorId, days, degradedBelowPercent), () => ReadDailyStatus(monitorId, days, degradedBelowPercent));
+
+    private List<DailyStatus> ReadDailyStatus(string monitorId, int days, double? degradedBelowPercent)
     {
         var sinceDay = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-(days - 1));
 
@@ -185,7 +214,10 @@ public sealed class HeartbeatStore
     }
 
     // one bucket per UTC calendar day, average of that day's recorded response times (down/errored checks carry no responseMs and don't count); for the per-monitor latency chart
-    public List<DailyResponseTime> GetResponseTimeHistory(string monitorId, int days)
+    public IReadOnlyList<DailyResponseTime> GetResponseTimeHistory(string monitorId, int days) =>
+        Cached((nameof(GetResponseTimeHistory), monitorId, days), () => ReadResponseTimeHistory(monitorId, days));
+
+    private List<DailyResponseTime> ReadResponseTimeHistory(string monitorId, int days)
     {
         var sinceDay = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-(days - 1));
 
@@ -218,7 +250,10 @@ public sealed class HeartbeatStore
 
     private const int GapMultiplier = 3;
 
-    public (double Percent, TimeSpan Span)? GetUptime(string monitorId, TimeSpan window, TimeSpan? expectedInterval = null)
+    public (double Percent, TimeSpan Span)? GetUptime(string monitorId, TimeSpan window, TimeSpan? expectedInterval = null) =>
+        Cached((nameof(GetUptime), monitorId, window, expectedInterval), () => ReadUptime(monitorId, window, expectedInterval));
+
+    private (double Percent, TimeSpan Span)? ReadUptime(string monitorId, TimeSpan window, TimeSpan? expectedInterval)
     {
         using var connection = Open();
         using var select = connection.CreateCommand();
@@ -266,6 +301,7 @@ public sealed class HeartbeatStore
         var removed = delete.ExecuteNonQuery();
         if (removed > 0)
         {
+            Interlocked.Increment(ref _version);
             _logger.LogInformation("Pruned {Count} heartbeats older than {Days} days", removed, retention.TotalDays);
             // reclaims the pages the delete just freed, without a full VACUUM's whole-file rewrite
             using var incrementalVacuum = connection.CreateCommand();
@@ -284,6 +320,7 @@ public sealed class HeartbeatStore
         var removed = delete.ExecuteNonQuery();
         if (removed > 0)
         {
+            Interlocked.Increment(ref _version);
             _logger.LogInformation("Reset {Count} heartbeats for monitor {MonitorId}", removed, monitorId);
             using var incrementalVacuum = connection.CreateCommand();
             incrementalVacuum.CommandText = "PRAGMA incremental_vacuum;";

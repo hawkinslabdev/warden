@@ -16,6 +16,20 @@ public sealed class ProxyOptions
 
 public static class ForwardedHeaderSetup
 {
+    /// <summary>Requests for the <c>PublicBaseUrl</c> host are https, including behind a TLS proxy that is not in <c>Proxy:Trusted</c>.</summary>
+    public static IApplicationBuilder UsePublicScheme(this IApplicationBuilder app, string? publicBaseUrl)
+    {
+        if (!Uri.TryCreate(publicBaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return app;
+
+        return app.Use((context, next) =>
+        {
+            if (string.Equals(context.Request.Host.Value, uri.Authority, StringComparison.OrdinalIgnoreCase))
+                context.Request.Scheme = Uri.UriSchemeHttps;
+            return next(context);
+        });
+    }
+
     /// <summary>Rate limits partition on caller IP, which is the proxy's own unless this header is honoured.</summary>
     public static void Configure(ForwardedHeadersOptions options, ProxyOptions proxy)
     {

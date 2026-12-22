@@ -289,6 +289,7 @@ internal static class AdminPage
             "end-before-start" => ("bad", l.AdminFlashEndBeforeStart),
             "stale-form" => ("bad", l.AdminFlashStaleForm),
             "bad-number" => ("bad", l.AdminFlashBadNumber),
+            "history-too-large" => ("bad", l.AdminFlashHistoryTooLarge),
             "webhook-test-ok" => ("ok", l.AdminFlashWebhookTestOk),
             "webhook-test-failed" => ("bad", l.AdminFlashWebhookTestFailed),
             "webhook-removed" => ("ok", l.AdminFlashWebhookRemoved),

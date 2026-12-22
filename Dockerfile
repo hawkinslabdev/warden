@@ -15,8 +15,8 @@ RUN cd Warden && dotnet publish src/Warden/Warden.csproj -c Release -o /app --no
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
-# only needed for the opt-in Git:Enabled content sync (see GitContentSyncService)
-RUN apt-get update && apt-get install -y --no-install-recommends git \
+# git: opt-in Git:Enabled content sync (see GitContentSyncService); iputils-ping: `ping` monitors
+RUN apt-get update && apt-get install -y --no-install-recommends git iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app ./

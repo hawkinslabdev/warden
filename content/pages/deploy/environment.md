@@ -16,7 +16,7 @@ An environment variable overrides the matching `appsettings.json` value. Each se
 | `ASPNETCORE_URLS` | `http://localhost:5000` | Address and port. The Docker image sets `http://+:8080`. |
 | `ASPNETCORE_ENVIRONMENT` | `Production` | `Development` logs more. |
 | `TZ` | `UTC` | Server time zone (IANA name, e.g. `Europe/Amsterdam`). Used for log and cron timestamps, for incident dates written without an offset, and reported in `/api`'s `tz` field. Heartbeat history is always stored in UTC. |
-| `PUBLIC_BASE_URL` | none | The origin readers use, e.g. `https://status.example.com`. Used for canonical URLs, feeds, the sitemap and `robots.txt`. An `https` value also turns on HSTS. Without it, the request's `Host` header is used. |
+| `PUBLIC_BASE_URL` | none | The origin readers use, e.g. `https://status.example.com`. Used for canonical URLs, feeds, the sitemap and `robots.txt`. An `https` value turns on HSTS and marks requests for that host as https. Without it, the request's `Host` header is used. |
 | `ALLOWED_HOSTS` | `*` | Hostnames the server accepts. Set it to the same host as `PUBLIC_BASE_URL`. |
 | `PROXY_TRUSTED` | none | Comma-separated proxy IPs or CIDR networks allowed to set `X-Forwarded-For`. |
 | `PROXY_TRUST_ANY` | `false` | Trusts the forwarded header from any caller. |
@@ -103,14 +103,16 @@ Off by default. Set the OIDC variables below to enable `/admin`, where you can t
 | `OIDC_CLIENT_ID` | none | Client registered with that provider. |
 | `OIDC_CLIENT_SECRET` | none | That client's secret. |
 | `OIDC_ALLOWED_SUBJECTS` | none | Comma-separated `sub` claims allowed in. |
-| `AUTH_PATH` | `auth` | Prefix for the sign-in routes. |
-| `ADMIN_PATH` | `admin` | Path for the panel itself. |
+| `AUTH_PATH` | `auth` | Prefix for the sign-in routes. Letters, digits, `/`, `-`, `_` and `.`. |
+| `ADMIN_PATH` | `admin` | Path for the panel itself. Same characters as `AUTH_PATH`. |
 
 Register `https://your-site/auth/callback` as the redirect URI. Warden asks for the `openid` scope only, uses PKCE, and stores no tokens.
 
 `OIDC_ALLOWED_SUBJECTS` requires the `sub` claim. Your provider's user admin should include this value, Keycloak as the user ID, Authentik as `sub`.
 
-Behind a reverse proxy, list it under `PROXY_TRUSTED` as well. Without it Warden cannot tell the request arrived over https, so the session cookie is sent without the `Secure` flag.
+Behind a reverse proxy, set `PUBLIC_BASE_URL` to the `https` origin. It sets the scheme of the redirect URI and the `Secure` flag on the session cookie. The proxy must forward the original `Host` header. Without `PUBLIC_BASE_URL`, list the proxy under `PROXY_TRUSTED`.
+
+A session lasts 12 hours.
 
 Session and antiforgery keys are stored in `data/keys/`, next to the database. Mount `data/`, or every container recreate logs everyone out.
 

@@ -125,7 +125,7 @@ Every target needs `id` (a stable slug, it's the database key) and `name` (the d
 | `warnDaysBefore` | `ssl` | How many days before certificate expiry the check starts failing. Default `14`. |
 | `secure` | `ftp` | Set `true` to require an explicit `AUTH TLS` upgrade after connecting. |
 | `dbType` | `database` | Informational only; the check itself is a TCP reachability probe. |
-| `insecure` | `http`, `service_backend` | Set `true` to skip TLS certificate validation, for a self-signed internal service. |
+| `insecure` | `http`, `service_backend`, `ssl`, `ftp` | Set `true` to skip TLS certificate validation, for a self-signed internal service. |
 | `retries` | all | Consecutive failures allowed before the target is recorded down. Default `0`, down on the first failed check. |
 | `group` | all | This target's own group heading, used when `monitoring.group` is `"custom"`. |
 | `hidden` | all | Set `true` to keep checking and recording this target while excluding it from the status page and `/api/status` - for a backend you track but don't publish. |

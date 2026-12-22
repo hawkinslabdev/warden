@@ -13,6 +13,7 @@ internal static class AdminEndpoints
 {
     private const int MaxWebhooks = 20;
     private const int MaxBodyLength = 20_000;
+    private const int MaxHeartbeatsPerMonitor = 6_000_000;
     private const int MaxTitleLength = 200;
     private const int MaxDescriptionLength = 300;
 
@@ -125,6 +126,8 @@ internal static class AdminEndpoints
             || !TryBoundedInt(form["retentionDays"], 1, 3650, out var retention)
             || !TryBoundedInt(form["webhookCooldownMinutes"], 0, 10_080, out var cooldown))
             return Back(ctx, "bad-number");
+        if (timingPosted && ExceedsHistoryLimit(interval, retention))
+            return Back(ctx, "history-too-large");
 
         // the mutation cannot abort a write once it starts, so an id the config never had is refused here
         var known = (content.SiteConfig?.Monitoring?.Targets ?? []).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
@@ -369,6 +372,9 @@ internal static class AdminEndpoints
         value = parsed;
         return true;
     }
+
+    internal static bool ExceedsHistoryLimit(int? intervalSeconds, int? retentionDays) =>
+        86_400L * (retentionDays ?? MonitorScheduler.DefaultRetentionDays) / (intervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds) > MaxHeartbeatsPerMonitor;
 
     // absolute http(s) only; this value is handed to HttpClient
     internal static bool IsPostableUrl(string url) =>

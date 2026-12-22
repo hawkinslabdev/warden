@@ -41,6 +41,9 @@ try
     };
     builder.Services.AddSingleton(docsOptions);
 
+    var publicBaseUrl = PageRequestSettings.ResolvePublicBaseUrl(exportBaseUrl, docsOptions.PublicBaseUrl, config["PublicBaseUrl"]);
+    var publicHttps = publicBaseUrl?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ?? false;
+
     var docsRootAbsolute = Path.GetFullPath(docsOptions.RootPath).Replace(Path.DirectorySeparatorChar, '/');
     var webRootPath = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
 
@@ -93,20 +96,21 @@ try
     builder.Services.AddSingleton(authOptions);
 
     if (!string.IsNullOrEmpty(authOptions.Issuer) && !authOptions.Enabled)
-        Log.Warning("Admin panel off: OIDC_ISSUER is set but the config is incomplete. Needs an https issuer (http only on loopback), OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and at least one OIDC_ALLOWED_SUBJECTS");
+        Log.Warning("Admin panel off: OIDC_ISSUER is set but the config is incomplete. Needs an https issuer (http only on loopback), OIDC_CLIENT_ID, OIDC_CLIENT_SECRET at least one OIDC_ALLOWED_SUBJECTS, and AUTH_PATH and ADMIN_PATH made of letters, digits, '/', '-', '_' and '.'");
 
     var adminEnabled = authOptions.AdminEnabled;
     if (adminEnabled)
     {
+        var cookieSecure = publicHttps ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(opts =>
             {
-                opts.Cookie.Name = "warden_admin";
+                opts.Cookie.Name = publicHttps && basePath.Length == 0 ? "__Host-warden_admin" : "warden_admin";
                 opts.Cookie.HttpOnly = true;
                 opts.Cookie.SameSite = SameSiteMode.Lax;
-                opts.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                opts.Cookie.SecurePolicy = cookieSecure;
                 opts.LoginPath = $"{authOptions.AuthPath}/login";
-                opts.SlidingExpiration = true;
+                opts.SlidingExpiration = false;
                 opts.ExpireTimeSpan = TimeSpan.FromHours(12);
             })
             .AddOpenIdConnect(opts =>
@@ -115,6 +119,14 @@ try
                 opts.ClientId = authOptions.ClientId;
                 opts.ClientSecret = authOptions.ClientSecret;
                 opts.ResponseType = "code";
+                opts.ResponseMode = "query";
+                opts.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                opts.CorrelationCookie.SecurePolicy = cookieSecure;
+                opts.NonceCookie.SameSite = SameSiteMode.Lax;
+                opts.NonceCookie.SecurePolicy = cookieSecure;
+                opts.MapInboundClaims = false;
+                opts.TokenValidationParameters.NameClaimType = AuthEndpoints.SubjectClaim;
+                opts.Events.OnRemoteFailure = AuthEndpoints.OnRemoteFailure;
                 opts.UsePkce = true;
                 opts.RequireHttpsMetadata = authOptions.RequiresHttpsMetadata;
                 opts.SaveTokens = false;
@@ -142,8 +154,8 @@ try
     var proxyOptions = config.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
     builder.Services.Configure<ForwardedHeadersOptions>(options => ForwardedHeaderSetup.Configure(options, proxyOptions));
 
-    if (adminEnabled && !proxyOptions.TrustAny && proxyOptions.Trusted.Length == 0 && !authOptions.IsLoopbackIssuer)
-        Log.Warning("Admin panel is on but no proxy is trusted, so https is not detected behind a reverse proxy and the session cookie is sent without Secure. Set PROXY_TRUSTED to your proxy's IP or CIDR");
+    if (adminEnabled && !publicHttps && !proxyOptions.TrustAny && proxyOptions.Trusted.Length == 0 && !authOptions.IsLoopbackIssuer)
+        Log.Warning("Admin panel is on but no proxy is trusted, so https is not detected behind a reverse proxy and the session cookie is sent without Secure. Set PUBLIC_BASE_URL to the https origin, or PROXY_TRUSTED to your proxy's IP or CIDR");
 
     // altcha
     var altchaOptions = config.GetSection("Altcha").Get<AltchaOptions>() ?? new AltchaOptions();
@@ -192,7 +204,7 @@ try
         ThemeDir: themeDir,
         WebRootPath: webRootPath,
         DocsRootAbsolute: docsRootAbsolute,
-        PublicBaseUrl: PageRequestSettings.ResolvePublicBaseUrl(exportBaseUrl, docsOptions.PublicBaseUrl, config["PublicBaseUrl"]),
+        PublicBaseUrl: publicBaseUrl,
         CliTheme: cliArgs.Theme));
     builder.Services.AddSingleton<PageResponder>();
     builder.Services.AddSingleton<PageRequestHandler>();
@@ -238,7 +250,7 @@ try
         return;
     }
 
-    if (!app.Environment.IsDevelopment() && app.Services.GetRequiredService<PageRequestSettings>().PublicBaseUrl is null)
+    if (!app.Environment.IsDevelopment() && publicBaseUrl is null)
         Log.Warning("PUBLIC_BASE_URL is not set; canonical URLs and robots.txt use the request's Host header. Set PUBLIC_BASE_URL=https://your-host in production");
 
     // before content service renders
@@ -252,13 +264,13 @@ try
     }));
 
     app.UseForwardedHeaders();
+    app.UsePublicScheme(publicBaseUrl);
 
     // Keep endpoint routing after static files so the catch-all cannot shadow mounted assets.
     if (basePath.Length > 0)
         app.UseMiddleware<UsePathBaseMiddleware>(new PathString(basePath));
 
-    app.UseSecurityHeaders(customCsp, app.Services.GetRequiredService<PageRequestSettings>()
-        .PublicBaseUrl?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ?? false);
+    app.UseSecurityHeaders(customCsp, publicHttps);
     app.UseResponseCompression();
 
     // static files
@@ -354,6 +366,9 @@ try
 
     app.Lifetime.ApplicationStarted.Register(() =>
         Log.Information("Admin panel: {State}", adminEnabled ? $"enabled; auth issuer: {authOptions.Issuer}" : "off"));
+
+    if (adminEnabled)
+        app.Lifetime.ApplicationStarted.Register(() => _ = AuthEndpoints.WarmMetadataAsync(app.Services, app.Lifetime.ApplicationStopping));
 
     app.Lifetime.ApplicationStopping.Register(() =>
     {

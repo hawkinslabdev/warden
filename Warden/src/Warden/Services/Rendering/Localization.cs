@@ -147,7 +147,10 @@ public sealed class Localization
         ["adminFlashEndBeforeStart"] = "The end time is before the start time.",
         ["adminFlashStaleForm"] = "That form has expired. Reload the page and try again.",
         ["adminFlashBadNumber"] = "Save failed. Numbers must be whole and within range.",
+        ["adminFlashHistoryTooLarge"] = "Save failed. Too many stored checks per monitor. Raise the interval or lower the retention.",
         ["authSignIn"] = "Sign in",
+        ["authFailedTitle"] = "Sign-in failed",
+        ["authFailedMessage"] = "The identity provider did not complete the sign-in. Try again. If it fails again, check the server log.",
         ["authAdminPanel"] = "Admin panel",
         ["altchaGateTitle"] = "Verifying you're human…",
         ["altchaGateDetail"] = "Solving a quick challenge before showing this page.",
@@ -317,6 +320,9 @@ public sealed class Localization
     public string AdminFlashEndBeforeStart => this["adminFlashEndBeforeStart"];
     public string AdminFlashStaleForm => this["adminFlashStaleForm"];
     public string AdminFlashBadNumber => this["adminFlashBadNumber"];
+    public string AdminFlashHistoryTooLarge => this["adminFlashHistoryTooLarge"];
+    public string AuthFailedTitle => this["authFailedTitle"];
+    public string AuthFailedMessage => this["authFailedMessage"];
     public string AuthSignIn => this["authSignIn"];
     public string AuthAdminPanel => this["authAdminPanel"];
     public string AltchaGateTitle => this["altchaGateTitle"];

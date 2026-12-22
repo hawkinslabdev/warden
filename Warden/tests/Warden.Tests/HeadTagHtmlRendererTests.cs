@@ -60,6 +60,17 @@ public sealed class HeadTagHtmlRendererTests
     }
 
     [Fact]
+    public void BuildHeadTagsHtml_NonceOnScriptAndStyleOnly()
+    {
+        var html = HeadTagHtmlRenderer.BuildHeadTagsHtml(
+            [new() { Tag = "script", Content = "x()" }, new() { Tag = "style" }, new() { Tag = "meta" }], "abc");
+
+        Assert.Contains("<script nonce=\"abc\">x()</script>", html);
+        Assert.Contains("<style nonce=\"abc\">", html);
+        Assert.Contains("<meta>", html);
+    }
+
+    [Fact]
     public void BuildHeadTagsHtml_AttrsValues_HtmlEncoded()
     {
         var tags = new List<HeadTag>

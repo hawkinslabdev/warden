@@ -34,8 +34,16 @@ public sealed record AuthOptions
         !string.IsNullOrEmpty(ClientId)
         && !string.IsNullOrEmpty(ClientSecret)
         && AllowedSubjects.Count > 0
+        && IsPlainPath(AuthPath)
+        && IsPlainPath(AdminPath)
         && Uri.TryCreate(Issuer, UriKind.Absolute, out var uri)
         && (uri.Scheme is "https" || (uri.Scheme is "http" && uri.IsLoopback));
+
+    internal static bool IsPlainPath(string path) =>
+        path.Length > 1
+        && path.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '_' or '.')
+        && !path.Contains("//", StringComparison.Ordinal)
+        && !path.Contains("..", StringComparison.Ordinal);
 
     public bool AdminEnabled => Enabled && !IsExport;
 

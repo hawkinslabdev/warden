@@ -150,7 +150,7 @@ public sealed class PageResponder
             showScrollIndicator: config?.ScrollIndicator ?? ThemeProvider.ShowScrollIndicator(_theme),
             basePath: basePath,
             lang: Config.ResolveLocale(config)?.Code ?? "en",
-            headTagsHtml: HeadTagHtmlRenderer.BuildHeadTagsHtml(config?.Head),
+            headTagsHtml: HeadTagHtmlRenderer.BuildHeadTagsHtml(config?.Head, nonce),
             canonicalUrl: canonicalUrl,
             nonce: nonce,
             hasMath: view.ContentHtml.Contains("class=\"katex\"", StringComparison.Ordinal),

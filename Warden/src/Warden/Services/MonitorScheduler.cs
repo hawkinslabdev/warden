@@ -23,7 +23,7 @@ public sealed class MonitorScheduler(
     public const string HttpClientName = "monitor-check";
     public const string InsecureHttpClientName = "monitor-check-insecure";
     internal const int DefaultIntervalSeconds = 60;
-    private const int DefaultRetentionDays = 30;
+    internal const int DefaultRetentionDays = 30;
     internal const int CheckTimeoutSeconds = 10;
     private const int MaxConcurrentChecks = 8;
 
@@ -116,8 +116,7 @@ public sealed class MonitorScheduler(
                     var (up, error) = await CheckOneAsync(target, target.Insecure == true ? insecureClient : client, timeoutCts.Token);
                     results.Add(new CheckResult(target, timestamp, (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, up, error));
                 }
-                catch (Exception ex) when (ex is HttpRequestException or SocketException or IOException or PingException
-                    || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     var message = ex is OperationCanceledException ? "timed out" : ex.Message;
                     results.Add(new CheckResult(target, timestamp, (int)System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, false, message));
@@ -182,8 +181,7 @@ public sealed class MonitorScheduler(
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
                 return true;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException
-                || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
             }
         }
@@ -262,7 +260,7 @@ public sealed class MonitorScheduler(
                 if (status is < 200 or >= 300)
                     logger.LogWarning("[{MonitorId}] webhook to {Host} responded {StatusCode}", payload.MonitorId, SafeHost(webhook.Url), status);
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+            catch (Exception ex)
             {
                 // never log webhook.Headers here: that's where an Authorization/signing value would live
                 logger.LogWarning(ex, "[{MonitorId}] webhook to {Host} failed", payload.MonitorId, SafeHost(webhook.Url));
@@ -408,7 +406,7 @@ public sealed class MonitorScheduler(
             return (false, $"AUTH TLS refused: {authReply}");
 
         using var ssl = new SslStream(stream, leaveInnerStreamOpen: true);
-        await ssl.AuthenticateAsClientAsync(host);
+        await ssl.AuthenticateAsClientAsync(TlsOptions(target, host), ct);
         return (true, null);
     }
 
@@ -478,11 +476,17 @@ public sealed class MonitorScheduler(
         using var client = new TcpClient();
         await client.ConnectAsync(host, target.Port ?? 443, ct);
         using var ssl = new SslStream(client.GetStream());
-        await ssl.AuthenticateAsClientAsync(host);
+        await ssl.AuthenticateAsClientAsync(TlsOptions(target, host), ct);
         var raw = ssl.RemoteCertificate ?? throw new InvalidOperationException("server presented no certificate");
         using var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(raw);
         return EvaluateCertExpiry(cert.NotAfter, target.WarnDaysBefore ?? 14, DateTime.Now);
     }
+
+    private static SslClientAuthenticationOptions TlsOptions(MonitorTarget target, string host) => new()
+    {
+        TargetHost = host,
+        RemoteCertificateValidationCallback = target.Insecure == true ? (_, _, _, _) => true : null,
+    };
 
     // pure so it's testable without a real TLS handshake
     internal static (bool, string?) EvaluateCertExpiry(DateTime expires, int warnDaysBefore, DateTime now)

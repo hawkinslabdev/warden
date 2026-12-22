@@ -34,4 +34,11 @@ The status page is now at `http://localhost:8080`.
 `content/` is a volume. A new Markdown file appears as soon as it is saved, without a restart.
 :::
 
+`ping` monitors need permission to open ICMP sockets as UID `1654`. Docker grants it by default. On Podman, or if `ping` targets report `TimedOut`, add:
+
+```yaml [docker-compose.yml]
+    sysctls:
+      net.ipv4.ping_group_range: "0 1654"
+```
+
 Behind a reverse proxy, set `Docs:BasePath` (or `--base-path` for a static export) so internal links resolve under your chosen path. The [installation guide](/deploy/install/) covers first-time setup, and [environment variables](/deploy/environment/) lists what the compose file accepts.

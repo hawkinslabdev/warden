@@ -434,12 +434,8 @@ internal static class StatusEndpoints
             ? (beat.Data.Up ? MonitorStatus.Up : MonitorStatus.Down)
             : MonitorStatus.Unknown;
 
-    private static DailyStatus? DayEntry(HeartbeatStore store, string monitorId, DateOnly day, double? degradedBelowPercent)
-    {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var windowDays = Math.Clamp(today.DayNumber - day.DayNumber + 1, 1, MaxHistoryDays);
-        return store.GetDailyStatus(monitorId, windowDays, degradedBelowPercent).FirstOrDefault(d => d.Day == day);
-    }
+    private static DailyStatus? DayEntry(HeartbeatStore store, string monitorId, DateOnly day, double? degradedBelowPercent) =>
+        store.GetDailyStatus(monitorId, MaxHistoryDays, degradedBelowPercent).FirstOrDefault(d => d.Day == day);
 
     private static MonitorStatus DayStatus(HeartbeatStore store, string monitorId, DateOnly day, double? degradedBelowPercent) =>
         DayEntry(store, monitorId, day, degradedBelowPercent)?.Status ?? MonitorStatus.Unknown;

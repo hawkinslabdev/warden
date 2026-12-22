@@ -128,6 +128,76 @@ public sealed class MonitorSchedulerTransitionTests : IDisposable
 
     private bool? LatestUp => _store.GetLatest("site")?.Data.Up;
 
+    public static TheoryData<MonitorTarget> BrokenTargets => new()
+    {
+        new MonitorTarget("bad", "Bad", Type: "dns", Host: "example.com", DnsServer: "not-an-ip"),
+        new MonitorTarget("bad", "Bad", Type: "tcp", Host: "127.0.0.1", Port: 70_000),
+        new MonitorTarget("bad", "Bad", Site, "service_backend", ExpectedJsonPath: "bogus"),
+        new MonitorTarget("bad", "Bad", "https://"),
+    };
+
+    [Theory]
+    [MemberData(nameof(BrokenTargets))]
+    public async Task BrokenTarget_IsDown_AndOthersAreStillRecorded(MonitorTarget broken)
+    {
+        _net.Up.Add(Site);
+
+        await _scheduler.CheckAllAsync([broken, new MonitorTarget("site", "Site", Site)], Config(), CancellationToken.None);
+
+        Assert.True(LatestUp);
+        Assert.False(_store.GetLatest("bad")!.Data.Up);
+    }
+
+    [Fact]
+    public async Task InvalidWebhookUrl_DoesNotStopRecording()
+    {
+        var config = Config() with { Webhooks = [new WebhookTarget("https://")] };
+
+        await _scheduler.CheckAllAsync([new MonitorTarget("a", "A", Site), new MonitorTarget("b", "B", Site)], config, CancellationToken.None);
+
+        Assert.False(_store.GetLatest("a")!.Data.Up);
+        Assert.False(_store.GetLatest("b")!.Data.Up);
+    }
+
+    [Fact]
+    public async Task SilentTlsPeer_HandshakeHonoursCancellation()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var target = new MonitorTarget("tls", "Tls", Type: "ssl", Host: "127.0.0.1", Port: ((IPEndPoint)listener.LocalEndpoint).Port);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+        var cycle = _scheduler.CheckAllAsync([target], Config(), cts.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cycle.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelfSignedCertificate_IsUpOnlyWhenInsecure(bool insecure)
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            "CN=localhost", key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(90));
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = Task.Run(async () =>
+        {
+            using var peer = await listener.AcceptTcpClientAsync();
+            await using var ssl = new System.Net.Security.SslStream(peer.GetStream());
+            await ssl.AuthenticateAsServerAsync(cert);
+            _ = await ssl.ReadAsync(new byte[1]);
+        });
+        var target = new MonitorTarget("tls", "Tls", Type: "ssl", Host: "localhost", Port: ((IPEndPoint)listener.LocalEndpoint).Port, Insecure: insecure);
+
+        await _scheduler.CheckAllAsync([target], Config(), CancellationToken.None);
+        await Record.ExceptionAsync(() => server);
+
+        Assert.Equal(insecure, _store.GetLatest("tls")!.Data.Up);
+    }
+
     [Fact]
     public async Task UplinkDown_FailuresNotRecordedOrAnnounced()
     {

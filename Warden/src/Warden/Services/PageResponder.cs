@@ -167,7 +167,8 @@ public sealed class PageResponder
             structuredDataHtml: structuredDataHtml,
             theme: activeTheme,
             authButtonHtml: _auth.AdminEnabled
-                ? LayoutProvider.BuildAuthButton(context.User.Identity?.IsAuthenticated == true, _auth.AuthPath, _auth.AdminPath, basePath)
+                ? LayoutProvider.BuildAuthButton(context.User.Identity?.IsAuthenticated == true, _auth.AuthPath, _auth.AdminPath, basePath,
+                    new PathString($"{basePath}/{pageSegment}").ToUriComponent())
                 : null);
 
         context.Response.ContentType = "text/html; charset=utf-8";

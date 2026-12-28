@@ -69,6 +69,21 @@ public sealed class OidcSignInTests(OidcFactory factory) : IClassFixture<OidcFac
     }
 
     [Fact]
+    public async Task SignInButton_ReturnsToTheCurrentPage()
+    {
+        var page = await factory.GetAsync("/posts/hello-world");
+        var html = await page.Content.ReadAsStringAsync(CancellationToken.None);
+        const string loginUrl = "/auth/login?returnUrl=%2Fposts%2Fhello-world%2F";
+        Assert.Contains($"href=\"{loginUrl}\"", html);
+
+        var login = await factory.GetAsync(loginUrl);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(login.Headers.Location!.Query)["state"];
+        var options = factory.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
+            .Get(OpenIdConnectDefaults.AuthenticationScheme);
+        Assert.Equal("/posts/hello-world/", options.StateDataFormat.Unprotect(state)!.RedirectUri);
+    }
+
+    [Fact]
     public async Task InvalidCallback_ReturnsSignInFailedPage()
     {
         var response = await factory.GetAsync("/auth/callback?code=abc&state=def");
@@ -77,6 +92,7 @@ public sealed class OidcSignInTests(OidcFactory factory) : IClassFixture<OidcFac
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("Sign-in failed", html);
         Assert.Contains("href=\"/auth/login\"", html);
+        Assert.Contains("href=\"/auth/login?returnUrl=%2F\"", html);
     }
 
     [Fact]

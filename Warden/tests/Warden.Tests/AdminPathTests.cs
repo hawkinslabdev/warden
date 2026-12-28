@@ -57,7 +57,7 @@ public sealed class AdminPathTests : IClassFixture<CustomAdminPathFactory>
         using var client = _factory.CreateClient();
         var html = await client.GetStringAsync("/");
 
-        Assert.Contains("href=\"/auth/login\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/auth/login?returnUrl=%2F\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin\"", html, StringComparison.Ordinal);
     }
 }

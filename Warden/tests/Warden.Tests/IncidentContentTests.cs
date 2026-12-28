@@ -295,6 +295,16 @@ public sealed class IncidentContentTests
     }
 
     [Fact]
+    public void RecentIncidents_KeepsAnUndatedIncidentWithoutThrowing()
+    {
+        var undated = Page("incidents/undated.md", DateTime.UtcNow) with { Date = null };
+
+        var recent = IncidentContent.RecentIncidents([undated], DateTimeOffset.UtcNow, 7, 10);
+
+        Assert.Equal(default, IncidentContent.StartOf(Assert.Single(recent)));
+    }
+
+    [Fact]
     public void StatusOverride_IncidentBeatsMaintenanceBeatsNull()
     {
         var incidentIds = new Dictionary<string, MonitorStatus> { ["forgejo"] = MonitorStatus.Down, ["blog"] = MonitorStatus.Degraded };

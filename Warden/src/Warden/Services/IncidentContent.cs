@@ -14,7 +14,7 @@ internal static class IncidentContent
     public const int DefaultMaintenanceWindowDays = 14;
     public const int DefaultMaintenanceMaxShown = 10;
 
-    public static DateTimeOffset StartOf(DocumentationPage page) => ToInstant(page.Date ?? default);
+    public static DateTimeOffset StartOf(DocumentationPage page) => page.Date is { } date ? ToInstant(date) : default;
 
     public static DateTimeOffset? EndOf(DocumentationPage page) => page.End is { } end ? ToInstant(end) : null;
 

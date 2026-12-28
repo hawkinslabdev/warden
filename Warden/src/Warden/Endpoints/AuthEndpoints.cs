@@ -40,7 +40,7 @@ internal static class AuthEndpoints
         }).RequireRateLimiting(RateLimitPolicies.Auth);
 
         // post only; validated by hand, no bound form.
-        app.MapPost($"{options.AuthPath}/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
+        app.MapPost($"{options.AuthPath}/logout", async (HttpContext ctx, IAntiforgery antiforgery, ILogger<AuthOptions> logger) =>
         {
             try
             {
@@ -48,12 +48,21 @@ internal static class AuthEndpoints
             }
             catch (AntiforgeryValidationException)
             {
-                return Results.Redirect($"{ctx.Request.PathBase}{options.AdminPath}?flash=stale-form");
+                ctx.Response.Redirect($"{ctx.Request.PathBase}{options.AdminPath}?flash=stale-form");
+                return;
             }
 
-            return Results.SignOut(
-                new AuthenticationProperties { RedirectUri = $"{ctx.Request.PathBase}/" },
-                [CookieAuthenticationDefaults.AuthenticationScheme, OpenIdConnectDefaults.AuthenticationScheme]);
+            var home = $"{ctx.Request.PathBase}/";
+            await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            try
+            {
+                await ctx.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = home });
+            }
+            catch (InvalidOperationException ex)
+            {
+                logger.LogWarning(ex, "Signed out locally only: no end session endpoint from {Issuer}", options.Issuer);
+                ctx.Response.Redirect(home);
+            }
         }).RequireRateLimiting(RateLimitPolicies.Auth);
 
         return app;

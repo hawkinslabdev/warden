@@ -8,13 +8,24 @@ public sealed class AdminConfigWriter(AdminOverrideStore store, ILogger<AdminCon
     // ponytail: single lock; per-operator locks if needed.
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public async Task<bool> UpdateMonitoringAsync(Action<JsonObject> mutate, CancellationToken ct)
+    public Task<bool> UpdateMonitoringAsync(Action<JsonObject> mutate, CancellationToken ct) =>
+        WriteAsync(async () =>
+        {
+            var monitoring = await store.GetMonitoringAsync(ct) ?? [];
+            mutate(monitoring);
+            return monitoring;
+        }, ct);
+
+    public Task<bool> UndoMonitoringAsync(CancellationToken ct) =>
+        WriteAsync(() => store.GetPreviousMonitoringAsync(ct), ct);
+
+    private async Task<bool> WriteAsync(Func<Task<JsonObject?>> next, CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            var monitoring = await store.GetMonitoringAsync(ct) ?? [];
-            mutate(monitoring);
+            if (await next() is not { } monitoring)
+                return false;
             await store.SetMonitoringAsync(monitoring, ct);
             return true;
         }

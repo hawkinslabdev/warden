@@ -73,7 +73,7 @@ internal static class StatusEndpoints
         var l = Localization.Current;
         var allMonitorIds = targets.Select(t => t.Id).ToList();
         // the banner always reads live health, even while a past day is filtered - only the monitor badges below travel back in time
-        var expectedInterval = TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds));
+        var expectedInterval = MonitorScheduler.CheckInterval(monitoring);
         var staleAfter = StaleAfter(expectedInterval);
         var liveIncidentMonitorIds = IncidentContent.ActiveIncidentMonitorIds(pages, DateTimeOffset.UtcNow, allMonitorIds);
         var liveMaintainedIds = IncidentContent.ActiveMaintenanceMonitorIds(pages, DateTimeOffset.UtcNow, allMonitorIds);
@@ -97,8 +97,9 @@ internal static class StatusEndpoints
         var linkedMonitorIds = new HashSet<string>(incidentMonitorIds.Keys, StringComparer.Ordinal);
         linkedMonitorIds.UnionWith(maintainedIds);
 
+        var now = DateTimeOffset.UtcNow;
         var recentIncidents = filterDay is null
-            ? IncidentContent.RecentIncidents(pages, DateTimeOffset.UtcNow, monitoring?.IncidentWindowDays ?? IncidentContent.DefaultIncidentWindowDays, monitoring?.IncidentMaxShown ?? IncidentContent.DefaultIncidentMaxShown)
+            ? IncidentContent.RecentIncidents(pages, now, monitoring?.IncidentWindowDays ?? IncidentContent.DefaultIncidentWindowDays, monitoring?.IncidentMaxShown ?? IncidentContent.DefaultIncidentMaxShown)
             : IncidentContent.IncidentsOnDay(pages, filterDay.Value, monitoring?.IncidentMaxShown ?? IncidentContent.DefaultIncidentMaxShown);
 
         var sb = new System.Text.StringBuilder();
@@ -109,13 +110,13 @@ internal static class StatusEndpoints
         if (showOverallUptime)
             AppendOverallUptime(sb, l, store, targets, expectedInterval, historyDays);
         // ongoing incidents pinned above the list
-        AppendOngoingIncidents(sb, l, recentIncidents, basePath);
+        AppendOngoingIncidents(sb, l, recentIncidents, basePath, now);
 
         AppendMonitors(sb, l, store, targets, statuses, linkedMonitorIds, basePath, monitoring?.Group, historyDays, filterDay, degradedBelowPercent, expectedInterval, incidentDays);
 
         // pinned ongoing incidents not repeated
         var listedIncidents = filterDay is null
-            ? recentIncidents.Where(p => p.End is not null).ToList()
+            ? recentIncidents.Where(p => IncidentContent.PhaseOf(p, now) != IncidentPhase.Active).ToList()
             : recentIncidents;
         BuildIncidentsSection(sb, l, listedIncidents, basePath, filterDay);
         BuildMaintenanceSection(sb, l, pages, monitoring, filterDay, basePath);
@@ -209,9 +210,9 @@ internal static class StatusEndpoints
           .Append("</p>");
     }
 
-    private static void AppendOngoingIncidents(System.Text.StringBuilder sb, Localization l, List<DocumentationPage> recentIncidents, string basePath)
+    private static void AppendOngoingIncidents(System.Text.StringBuilder sb, Localization l, List<DocumentationPage> recentIncidents, string basePath, DateTimeOffset now)
     {
-        var ongoing = recentIncidents.Where(p => p.End is null).ToList();
+        var ongoing = recentIncidents.Where(p => IncidentContent.PhaseOf(p, now) == IncidentPhase.Active).ToList();
         if (ongoing.Count == 0) return;
 
         sb.Append("<section class=\"status-ongoing-incidents\"><h2 class=\"status-group-heading select-none\">")
@@ -315,22 +316,22 @@ internal static class StatusEndpoints
     // shared by the incidents list and the ongoing-incidents panel, so a pinned-to-top incident looks like its history entry, not a second alert box
     private static void AppendIncidentArticle(System.Text.StringBuilder sb, Localization l, DocumentationPage page, string basePath)
     {
-        var resolved = page.End is not null;
-        var badgeClass = IncidentContent.IncidentBadgeClass(page);
-        var notice = IncidentContent.IsNotice(page);
-        var degraded = IncidentContent.IncidentStatus(page) == MonitorStatus.Degraded;
+        var badgeClass = IncidentContent.IncidentBadgeClass(page, DateTimeOffset.UtcNow);
         var start = IncidentContent.TimeHtml(IncidentContent.StartOf(page));
-        var content = resolved
-            ? l.StatusOutagePeriod(start, IncidentContent.TimeHtml(IncidentContent.EndOf(page)!.Value))
-            : notice ? l.StatusPostedOn(start)
-            : degraded ? l.StatusDegradedSince(start)
-            : l.StatusDownSince(start);
-        var badge = resolved ? l.StatusResolved : notice ? l.StatusNotice : degraded ? l.StatusDegraded : l.StatusDown;
+        var end = IncidentContent.EndOf(page) is { } endsAt ? IncidentContent.TimeHtml(endsAt) : null;
+        var content = badgeClass switch
+        {
+            "resolved" => l.StatusOutagePeriod(start, end!),
+            "notice" => l.StatusPostedOn(start),
+            "planned" => end is null ? start : l.StatusMaintenanceWindow(start, end),
+            "degraded" => l.StatusDegradedSince(start),
+            _ => l.StatusDownSince(start),
+        };
         sb.Append("<article class=\"status-incident\"><div class=\"status-incident-head\"><h3 class=\"status-incident-title\"><a href=\"")
           .Append(UrlPaths.Href(basePath, page.Path)).Append("\">")
           .Append(LayoutProvider.HtmlEncode(page.Title)).Append("</a></h3>")
           .Append("<span class=\"status-incident-badge status-incident-badge--").Append(badgeClass).Append("\">")
-          .Append(LayoutProvider.HtmlEncode(badge)).Append("</span>")
+          .Append(LayoutProvider.HtmlEncode(IncidentContent.BadgeText(l, badgeClass))).Append("</span>")
           .Append("</div><div class=\"status-incident-content\">")
           .Append(content)
           .Append("</div></article>");
@@ -352,8 +353,8 @@ internal static class StatusEndpoints
         {
             var start = IncidentContent.StartOf(page);
             var end = IncidentContent.EndOf(page)!.Value;
-            var badgeClass = IncidentContent.MaintenanceBadgeClass(page, now);
-            var badgeText = badgeClass == "active" ? l.StatusMaintenanceActive : l.StatusMaintenancePlanned;
+            var badgeClass = IncidentContent.MaintenanceBadgeClass(page, now)!;
+            var badgeText = IncidentContent.BadgeText(l, badgeClass);
             sb.Append("<article class=\"status-maintenance-item status-maintenance-item--").Append(badgeClass).Append("\">")
               .Append("<div class=\"status-maintenance-head\"><h3 class=\"status-maintenance-title\"><a href=\"")
               .Append(UrlPaths.Href(basePath, page.Path)).Append("\">")

@@ -41,11 +41,16 @@ public sealed class AdminOverrideStore
     }
 
     /// <summary>null if unset or corrupt.</summary>
-    public async Task<JsonObject?> GetMonitoringAsync(CancellationToken ct)
+    public Task<JsonObject?> GetMonitoringAsync(CancellationToken ct) => GetAsync("monitoring", ct);
+
+    public Task<JsonObject?> GetPreviousMonitoringAsync(CancellationToken ct) => GetAsync("monitoring.previous", ct);
+
+    private async Task<JsonObject?> GetAsync(string key, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
         await using var select = connection.CreateCommand();
-        select.CommandText = "SELECT json FROM admin_overrides WHERE key = 'monitoring';";
+        select.CommandText = "SELECT json FROM admin_overrides WHERE key = $key;";
+        select.Parameters.AddWithValue("$key", key);
         await using var reader = await select.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
             return null;
@@ -57,12 +62,18 @@ public sealed class AdminOverrideStore
     public async Task SetMonitoringAsync(JsonObject monitoring, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
         await using var upsert = connection.CreateCommand();
+        upsert.Transaction = transaction;
         upsert.CommandText = """
+            INSERT INTO admin_overrides (key, json)
+            VALUES ('monitoring.previous', COALESCE((SELECT json FROM admin_overrides WHERE key = 'monitoring'), '{}'))
+            ON CONFLICT(key) DO UPDATE SET json = excluded.json;
             INSERT INTO admin_overrides (key, json) VALUES ('monitoring', $json)
             ON CONFLICT(key) DO UPDATE SET json = excluded.json;
             """;
         upsert.Parameters.AddWithValue("$json", monitoring.ToJsonString());
         await upsert.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 }

@@ -35,25 +35,42 @@ public sealed class MonitorScheduler(
     }
     private const int WebhookTimeoutSeconds = 10;
 
-    // in-memory only (resets on restart); a failure short of target.Retries is pending, not recorded, so one blip doesn't flip the public status
-    private readonly ConcurrentDictionary<string, int> _consecutiveFailures = new();
-
-    // Announced: down delivered this outage
-    private readonly ConcurrentDictionary<string, DownNotice> _downNotices = new();
-
-    private readonly record struct DownNotice(DateTimeOffset At, bool Announced);
-
-    // shortcut: a down undelivered before restart is not retried, persist notices if that matters
-    private readonly ConcurrentDictionary<string, bool> _seeded = new();
+    // failure counts are in-memory only (reset on restart); a failure short of target.Retries is pending, not recorded, so one blip doesn't flip the public status
+    private readonly Dictionary<string, MonitorState> _states = new(StringComparer.Ordinal);
 
     // stored down streak counts as announced
-    private void SeedFromHistory(MonitorTarget target)
+    private MonitorState StateOf(MonitorTarget target, MonitoringConfig? monitoring)
     {
-        if (!_seeded.TryAdd(target.Id, true) || store.GetLatest(target.Id) is not { Data.Up: false } last)
-            return;
-        _consecutiveFailures.TryAdd(target.Id, (target.Retries ?? 0) + 1);
-        _downNotices.TryAdd(target.Id, new DownNotice(last.Timestamp, Announced: true));
+        if (_states.TryGetValue(target.Id, out var state))
+            return state;
+        var last = store.GetLatest(target.Id);
+        var staleAfter = Endpoints.StatusEndpoints.StaleAfter(CheckInterval(monitoring));
+        var down = last is { Data.Up: false } && last.Timestamp >= DateTimeOffset.UtcNow - staleAfter;
+        if (store.GetMonitorState(target.Id) is { } saved)
+            state = saved with { Down = down && saved.Down, AlertDue = down && saved.AlertDue };
+        else if (last is { Data.Up: false })
+            state = new MonitorState(down, Failures: 0, AlertDue: false, RecoveryDue: true, AlertedAt: last.Timestamp);
+        SetState(target.Id, state);
+        return state;
     }
+
+    private void SetState(string monitorId, MonitorState state)
+    {
+        var known = _states.TryGetValue(monitorId, out var previous);
+        _states[monitorId] = state;
+        if (!known || previous with { Failures = 0 } != state with { Failures = 0 })
+            store.SaveMonitorState(monitorId, state);
+    }
+
+    private void ForgetUnchecked(IReadOnlyList<MonitorTarget> targets)
+    {
+        var active = targets.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var (id, state) in _states.Where(s => !active.Contains(s.Key)).ToList())
+            SetState(id, state with { Down = false, Failures = 0, AlertDue = false });
+    }
+
+    internal static TimeSpan CheckInterval(MonitoringConfig? monitoring) =>
+        TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? DefaultIntervalSeconds));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -63,7 +80,11 @@ public sealed class MonitorScheduler(
             var targets = (monitoring?.Targets ?? []).Where(t => t.Enabled != false).ToList();
 
             if (targets.Count == 0)
+            {
                 logger.LogDebug("No monitoring targets configured; nothing to check this cycle");
+                if (monitoring is not null)
+                    ForgetUnchecked(targets);
+            }
             else
             {
                 try
@@ -78,7 +99,7 @@ public sealed class MonitorScheduler(
                 }
             }
 
-            var interval = TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? DefaultIntervalSeconds));
+            var interval = CheckInterval(monitoring);
             try
             {
                 await Task.Delay(interval, stoppingToken);
@@ -96,8 +117,7 @@ public sealed class MonitorScheduler(
     // targets are independent I/O-bound probes with a per-check timeout, so they run with bounded concurrency instead of one-at-a-time
     internal async Task CheckAllAsync(IReadOnlyList<MonitorTarget> targets, MonitoringConfig? monitoring, CancellationToken cancellationToken)
     {
-        var webhooks = monitoring?.Webhooks;
-        var webhookCooldown = WebhookCooldown(monitoring);
+        ForgetUnchecked(targets);
         var client = httpClientFactory.CreateClient(HttpClientName);
         var insecureClient = httpClientFactory.CreateClient(InsecureHttpClientName);
         var results = new ConcurrentBag<CheckResult>();
@@ -128,9 +148,9 @@ public sealed class MonitorScheduler(
         foreach (var result in results)
         {
             if (result.Up)
-                await RecordUpAsync(result.Target, result.Timestamp, result.ElapsedMs, webhooks, cancellationToken);
+                await RecordUpAsync(result, monitoring, cancellationToken);
             else if (online)
-                await RecordDownAsync(result.Target, result.Timestamp, result.ElapsedMs, result.Error, webhooks, webhookCooldown, cancellationToken);
+                await RecordDownAsync(result, monitoring, cancellationToken);
             else
                 LogUplinkDown(result.Target, result.Error);
         }
@@ -189,66 +209,76 @@ public sealed class MonitorScheduler(
     }
 
     // routine "up" stays at Debug (too noisy for `docker compose logs` by default); anything worth watching - a retry, a real down, a recovery - logs at Information
-    private async Task RecordUpAsync(MonitorTarget target, DateTimeOffset timestamp, int elapsedMs, IReadOnlyList<WebhookTarget>? webhooks, CancellationToken ct)
+    private async Task RecordUpAsync(CheckResult result, MonitoringConfig? monitoring, CancellationToken ct)
     {
-        SeedFromHistory(target);
-        var wasDown = _consecutiveFailures.TryRemove(target.Id, out var failures) && failures > (target.Retries ?? 0);
-        store.Record(target.Id, timestamp, up: true, elapsedMs);
-        // no "up" without delivered "down"
-        var announced = _downNotices.TryGetValue(target.Id, out var notice) && notice.Announced;
-        if (announced)
-            _downNotices[target.Id] = notice with { Announced = false };
-        if (wasDown || announced)
-        {
-            logger.LogInformation("[{MonitorId}] recovered ({Type}, {ElapsedMs}ms)", target.Id, target.Type, elapsedMs);
-            if (announced)
-                await FireWebhooksAsync(webhooks, new WebhookPayload(target.Id, target.Name, "up", null, timestamp), ct);
-        }
+        var target = result.Target;
+        var state = StateOf(target, monitoring);
+        store.Record(target.Id, result.Timestamp, up: true, result.ElapsedMs);
+        SetState(target.Id, state with { Down = false, Failures = 0, AlertDue = false });
+
+        if (state.Down)
+            logger.LogInformation("[{MonitorId}] recovered ({Type}, {ElapsedMs}ms)", target.Id, target.Type, result.ElapsedMs);
         else
-            logger.LogDebug("[{MonitorId}] up ({Type}, {ElapsedMs}ms)", target.Id, target.Type, elapsedMs);
+            logger.LogDebug("[{MonitorId}] up ({Type}, {ElapsedMs}ms)", target.Id, target.Type, result.ElapsedMs);
+
+        // no "up" without delivered "down"
+        if (!state.RecoveryDue)
+            return;
+        var active = ActiveWebhooks(monitoring);
+        if (active.Count == 0 || await FireWebhooksAsync(active, new WebhookPayload(target.Id, target.Name, "up", null, result.Timestamp), ct))
+            SetState(target.Id, _states[target.Id] with { RecoveryDue = false });
     }
 
     // a failure within target.Retries is "pending": logged but not recorded; Retries unset/0 keeps the original behavior - down on the very first failed check
-    private async Task RecordDownAsync(MonitorTarget target, DateTimeOffset timestamp, int elapsedMs, string? message, IReadOnlyList<WebhookTarget>? webhooks, TimeSpan webhookCooldown, CancellationToken ct)
+    private async Task RecordDownAsync(CheckResult result, MonitoringConfig? monitoring, CancellationToken ct)
     {
-        SeedFromHistory(target);
+        var target = result.Target;
+        var state = StateOf(target, monitoring);
         var threshold = target.Retries ?? 0;
-        var failures = _consecutiveFailures.AddOrUpdate(target.Id, 1, (_, n) => n + 1);
-        if (failures <= threshold)
+        var wentDown = false;
+        if (!state.Down)
         {
-            logger.LogInformation("[{MonitorId}] pending ({Type}): retry {Failures}/{Threshold} - {Message}", target.Id, target.Type, failures, threshold, message);
-            return;
+            var failures = state.Failures + 1;
+            wentDown = failures > threshold;
+            state = state with { Down = wentDown, Failures = failures, AlertDue = wentDown };
+            SetState(target.Id, state);
+            if (!wentDown)
+            {
+                logger.LogInformation("[{MonitorId}] pending ({Type}): retry {Failures}/{Threshold} - {Message}", target.Id, target.Type, failures, threshold, result.Error);
+                return;
+            }
         }
-        store.Record(target.Id, timestamp, up: false, elapsedMs, message);
-        logger.LogWarning("[{MonitorId}] down ({Type}): {Message}", target.Id, target.Type, message);
+        store.Record(target.Id, result.Timestamp, up: false, result.ElapsedMs, result.Error);
+        logger.LogWarning("[{MonitorId}] down ({Type}): {Message}", target.Id, target.Type, result.Error);
 
         // retried each check until delivered
-        var hasNotice = _downNotices.TryGetValue(target.Id, out var notice);
-        if (notice.Announced)
+        var active = ActiveWebhooks(monitoring);
+        if (!state.AlertDue || active.Count == 0)
             return;
 
-        var last = hasNotice ? notice.At : (DateTimeOffset?)null;
-        if (!WithinCooldown(last, timestamp, webhookCooldown))
+        var cooldown = WebhookCooldown(monitoring);
+        if (WithinCooldown(state.AlertedAt, result.Timestamp, cooldown))
         {
-            if (await FireWebhooksAsync(webhooks, new WebhookPayload(target.Id, target.Name, "down", message, timestamp), ct))
-                _downNotices[target.Id] = new DownNotice(timestamp, Announced: true);
+            if (wentDown)
+                logger.LogInformation("[{MonitorId}] down webhook held back: last one fired {Ago:F0}m ago, cooldown is {Cooldown:F0}m",
+                    target.Id, (result.Timestamp - state.AlertedAt!.Value).TotalMinutes, cooldown.TotalMinutes);
+            return;
         }
-        else if (failures == threshold + 1)
-            logger.LogInformation("[{MonitorId}] down webhook held back: last one fired {Ago:F0}m ago, cooldown is {Cooldown:F0}m",
-                target.Id, (timestamp - last!.Value).TotalMinutes, webhookCooldown.TotalMinutes);
+
+        if (await FireWebhooksAsync(active, new WebhookPayload(target.Id, target.Name, "down", result.Error, result.Timestamp), ct))
+            SetState(target.Id, state with { AlertDue = false, RecoveryDue = true, AlertedAt = result.Timestamp });
     }
 
+    private static List<WebhookTarget> ActiveWebhooks(MonitoringConfig? monitoring) =>
+        [.. (monitoring?.Webhooks ?? []).Where(w => w.Enabled != false)];
+
     internal static bool WithinCooldown(DateTimeOffset? lastFiredAt, DateTimeOffset now, TimeSpan cooldown) =>
-        cooldown > TimeSpan.Zero && lastFiredAt is { } last && now - last < cooldown;
+        cooldown > TimeSpan.Zero && lastFiredAt is { } last && last <= now && now - last < cooldown;
 
     // best-effort notification: a webhook receiver being slow or down must never affect heartbeat recording
     // shortcut: any-accept counts; track per receiver
-    private async Task<bool> FireWebhooksAsync(IReadOnlyList<WebhookTarget>? webhooks, WebhookPayload payload, CancellationToken ct)
+    private async Task<bool> FireWebhooksAsync(IReadOnlyList<WebhookTarget> active, WebhookPayload payload, CancellationToken ct)
     {
-        var active = webhooks?.Where(w => w.Enabled != false).ToList();
-        if (active is not { Count: > 0 })
-            return true;
-
         var delivered = false;
         var client = httpClientFactory.CreateClient(HttpClientName);
         foreach (var webhook in active)
@@ -515,3 +545,10 @@ public sealed class MonitorScheduler(
     private static Task WriteLineAsync(NetworkStream stream, string line, CancellationToken ct) =>
         stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(line + "\r\n"), ct).AsTask();
 }
+
+internal readonly record struct MonitorState(
+    bool Down,
+    int Failures,
+    bool AlertDue,
+    bool RecoveryDue,
+    DateTimeOffset? AlertedAt);

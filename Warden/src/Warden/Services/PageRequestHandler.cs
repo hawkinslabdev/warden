@@ -91,33 +91,22 @@ public sealed class PageRequestHandler
 
         var start = IncidentContent.StartOf(page);
         var meta = new System.Text.StringBuilder();
-        string badgeClass, badgeText;
+        var now = DateTimeOffset.UtcNow;
+        string? badgeClass;
 
         if (page.Maintenance)
         {
-            var now = DateTimeOffset.UtcNow;
             badgeClass = IncidentContent.MaintenanceBadgeClass(page, now);
-            badgeText = badgeClass switch
-            {
-                "active" => l.StatusMaintenanceActive,
-                "ended" => l.StatusMaintenanceEnded,
-                _ => l.StatusMaintenancePlanned,
-            };
             AppendMeta(meta, l.StatusIncidentStarted, IncidentContent.TimeHtml(start));
             if (IncidentContent.EndOf(page) is { } end)
                 AppendMeta(meta, l.StatusMaintenanceEnds, IncidentContent.TimeHtml(end));
         }
         else
         {
-            var resolvedAt = IncidentContent.EndOf(page);
-            badgeClass = IncidentContent.IncidentBadgeClass(page);
-            badgeText = resolvedAt is not null ? l.StatusResolved
-                : IncidentContent.IsNotice(page) ? l.StatusNotice
-                : IncidentContent.IncidentStatus(page) == Models.MonitorStatus.Degraded ? l.StatusDegraded
-                : l.StatusDown;
+            badgeClass = IncidentContent.IncidentBadgeClass(page, now);
             AppendMeta(meta, l.StatusIncidentStarted, IncidentContent.TimeHtml(start));
-            if (resolvedAt is { } end)
-                AppendMeta(meta, l.StatusIncidentEnded, IncidentContent.TimeHtml(end));
+            if (IncidentContent.EndOf(page) is { } end)
+                AppendMeta(meta, end <= now ? l.StatusIncidentEnded : l.StatusMaintenanceEnds, IncidentContent.TimeHtml(end));
         }
 
         if (page.Monitors is { Count: > 0 } monitors)
@@ -129,8 +118,9 @@ public sealed class PageRequestHandler
         }
 
         var badgeGroup = page.Maintenance ? "status-maintenance-badge" : "status-incident-badge";
+        var badge = badgeClass is null ? "" : $"<span class=\"{badgeGroup} {badgeGroup}--{badgeClass}\">{Layout.LayoutProvider.HtmlEncode(IncidentContent.BadgeText(l, badgeClass))}</span>";
         var chrome = $"<div class=\"status-detail-chrome\">" +
-                     $"<span class=\"{badgeGroup} {badgeGroup}--{badgeClass}\">{Layout.LayoutProvider.HtmlEncode(badgeText)}</span>" +
+                     badge +
                      $"<div class=\"status-detail-meta\">{meta}</div>" +
                      "</div>";
         return (back, chrome);

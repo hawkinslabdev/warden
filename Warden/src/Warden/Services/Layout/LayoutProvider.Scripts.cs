@@ -634,36 +634,38 @@ public static partial class LayoutProvider
 
                 var copiedHtml = '<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true"" width=""14"" height=""14""><polyline points=""20 6 9 17 4 12""/></svg>Copied!';
                 var errorHtml = '<svg viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true"" width=""14"" height=""14""><line x1=""18"" y1=""6"" x2=""6"" y2=""18""/><line x1=""6"" y1=""6"" x2=""18"" y2=""18""/></svg>Failed';
-                function showCopied(btn, savedHtml) {{
-                    btn.innerHTML = copiedHtml;
-                    setTimeout(function() {{ closePageControls(); }}, 600);
-                    setTimeout(function() {{ btn.innerHTML = savedHtml; }}, 2000);
+                function showResult(btn, html) {{
+                    btn.idleHtml = btn.idleHtml || btn.innerHTML;
+                    btn.innerHTML = html;
+                    clearTimeout(btn.idleTimer);
+                    btn.idleTimer = setTimeout(function() {{ btn.innerHTML = btn.idleHtml; }}, 2000);
                 }}
-                function showError(btn, savedHtml) {{
-                    btn.innerHTML = errorHtml;
-                    setTimeout(function() {{ btn.innerHTML = savedHtml; }}, 2000);
+                function showCopied(btn) {{
+                    showResult(btn, copiedHtml);
+                    setTimeout(function() {{ closePageControls(); }}, 600);
+                }}
+                function showError(btn) {{
+                    showResult(btn, errorHtml);
                 }}
 
                 pageControlsMenu.querySelectorAll('[data-copy-url]').forEach(function(btn) {{
                     btn.addEventListener('click', function() {{
                         if (btn.classList.contains('loading')) return;
-                        var savedHtml = btn.innerHTML;
                         btn.classList.add('loading');
                         fetch(btn.getAttribute('data-copy-url'))
                             .then(function(r) {{ if (!r.ok) throw new Error(); return r.text(); }})
                             .then(wardenCopy)
-                            .then(function() {{ btn.classList.remove('loading'); showCopied(btn, savedHtml); }})
-                            ['catch'](function() {{ btn.classList.remove('loading'); showError(btn, savedHtml); }});
+                            .then(function() {{ btn.classList.remove('loading'); showCopied(btn); }})
+                            ['catch'](function() {{ btn.classList.remove('loading'); showError(btn); }});
                     }});
                 }});
 
                 pageControlsMenu.querySelectorAll('[data-copy-value]').forEach(function(btn) {{
                     btn.addEventListener('click', function() {{
-                        var savedHtml = btn.innerHTML;
                         var value = new URL(btn.getAttribute('data-copy-value'), window.location.href).href;
                         wardenCopy(value)
-                            .then(function() {{ showCopied(btn, savedHtml); }})
-                            ['catch'](function() {{ showError(btn, savedHtml); }});
+                            .then(function() {{ showCopied(btn); }})
+                            ['catch'](function() {{ showError(btn); }});
                     }});
                 }});
             }}
@@ -745,6 +747,8 @@ public static partial class LayoutProvider
 
             // live status: re-fetch every check interval while visible
             var lastRefresh = Date.now();
+            var viewRequest = 0;
+            var viewSearch = window.location.search;
             async function refreshStatus() {{
                 var article = document.querySelector('article.content');
                 var live = article && article.querySelector('[data-refresh]');
@@ -752,12 +756,13 @@ public static partial class LayoutProvider
                 if (!live || document.hidden || article.contains(document.activeElement) || (sel && !sel.isCollapsed && article.contains(sel.anchorNode))) return;
                 if (Date.now() - lastRefresh < Math.max(60, parseInt(live.getAttribute('data-refresh'), 10) || 60) * 1000) return;
                 lastRefresh = Date.now();
+                var request = viewRequest;
                 try {{
                     var response = await fetch(window.location.href, {{ headers: {{ 'X-Requested-With': 'fetch' }}, cache: 'no-store' }});
                     if (!response.ok) return;
                     var next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('article.content');
                     // the gate page or a filtered view has no live banner
-                    if (!next || !next.querySelector('[data-refresh]')) return;
+                    if (request !== viewRequest || !next || !next.querySelector('[data-refresh]')) return;
                     // anchor: first monitor row in view
                     var rows = article.querySelectorAll('.status-monitor');
                     var anchorIndex = Array.prototype.findIndex.call(rows, function(r) {{ return r.getBoundingClientRect().bottom > 0; }});
@@ -786,7 +791,13 @@ public static partial class LayoutProvider
             setInterval(refreshStatus, 15000);
             document.addEventListener('visibilitychange', refreshStatus);
 
-            async function loadDayFilter(url) {{
+            window.addEventListener('popstate', function() {{
+                viewRequest++;
+                if (window.location.search !== viewSearch) loadDayFilter(new URL(window.location.href), true);
+            }});
+
+            async function loadDayFilter(url, restoring) {{
+                var request = ++viewRequest;
                 var article = document.querySelector('article.content');
                 if (!article) {{ window.location.href = url.href; return; }}
                 try {{
@@ -794,14 +805,18 @@ public static partial class LayoutProvider
                     if (!response.ok) throw new Error('bad response');
                     var html = await response.text();
                     var next = new DOMParser().parseFromString(html, 'text/html').querySelector('article.content');
+                    if (request !== viewRequest) return;
                     if (!next) throw new Error('no content in response');
                     article.replaceChildren(...next.childNodes);
                 }} catch (e) {{
-                    window.location.href = url.href;
+                    if (request !== viewRequest) return;
+                    if (restoring) window.location.reload();
+                    else window.location.href = url.href;
                     return;
                 }}
 
-                history.pushState(null, '', url.href);
+                if (!restoring) history.pushState(null, '', url.href);
+                viewSearch = url.search;
                 applyTimezone();
 
                 // the swap already gave every tick a fresh, unhighlighted element; this just marks the filtered day's, and stays until the next swap replaces them again
@@ -1008,6 +1023,11 @@ public static partial class LayoutProvider
                     return ids.join(',');
                 }}
                 fields.forEach(function(el) {{ el.setAttribute('data-base', fieldValue(el)); }});
+                var timing = settingsForm.querySelector('[data-history-limit]');
+                var interval = timing.querySelector('[name=intervalSeconds]');
+                var retention = timing.querySelector('[name=retentionDays]');
+                function numberOf(el) {{ return Number(el.value || el.placeholder); }}
+                var hookRows = Array.prototype.slice.call(settingsForm.querySelectorAll('[data-hook]'));
                 var baseOrder = readOrder();
 
                 function dirtyCount() {{
@@ -1021,6 +1041,15 @@ public static partial class LayoutProvider
                     // an empty value tells the server to leave the stored order alone, so only a real move is sent
                     if (orderInput) orderInput.value = order === baseOrder ? '' : order;
                     // always shown; enabled only with changes
+                    var checks = 86400 * numberOf(retention) / numberOf(interval);
+                    retention.setCustomValidity(checks > Number(timing.getAttribute('data-history-limit'))
+                        ? timing.getAttribute('data-history-message') : '');
+                    hookRows.forEach(function(row) {{
+                        var url = row.querySelector('[name=url]');
+                        var name = row.querySelector('[name=headerName]');
+                        var moved = [url, name].some(function(el) {{ return el.value !== el.getAttribute('data-base'); }});
+                        row.querySelector('[name=headerValue]').required = !!(url.value && name.value && moved);
+                    }});
                     var clean = dirtyCount() === 0;
                     actionBar.querySelector('.admin-actionbar-count').hidden = clean;
                     actionBar.querySelectorAll('button').forEach(function(b) {{ b.disabled = clean; }});
@@ -1035,6 +1064,7 @@ public static partial class LayoutProvider
                         if (el.type === 'checkbox' || el.type === 'radio') el.checked = base === '1';
                         else el.value = base;
                     }});
+                    hookRows.forEach(function(row) {{ row.hidden = false; }});
                     if (orderList) baseOrder.split(',').forEach(function(id) {{
                         var row = orderList.querySelector('[data-monitor-id=""' + id.replace(/""/g, '') + '""]');
                         if (row) orderList.appendChild(row);
@@ -1042,10 +1072,52 @@ public static partial class LayoutProvider
                     sync();
                 }});
 
+                settingsForm.querySelectorAll('[data-hook-remove]').forEach(function(btn) {{
+                    btn.addEventListener('click', function(e) {{
+                        e.preventDefault();
+                        var row = btn.closest('[data-hook]');
+                        row.querySelector('[name=url]').value = '';
+                        row.hidden = true;
+                        sync();
+                        settingsForm.querySelector('.admin-add > summary').focus();
+                    }});
+                }});
+
+                settingsForm.addEventListener('invalid', function(e) {{
+                    var panel = e.target.closest('details');
+                    if (panel) panel.open = true;
+                }}, true);
+
                 var saving = false;
-                settingsForm.addEventListener('submit', function() {{ saving = true; }});
+                var retentionDialog = document.getElementById('retention-dialog');
+                var confirmed = false;
+                var afterConfirm = null;
+                function askRetention(next) {{
+                    afterConfirm = next;
+                    retentionDialog.returnValue = '';
+                    retentionDialog.showModal();
+                }}
+                retentionDialog.addEventListener('close', function() {{
+                    if (retentionDialog.returnValue === 'confirm') afterConfirm();
+                }});
+                settingsForm.addEventListener('submit', function(e) {{
+                    var before = Number(retention.getAttribute('data-base') || retention.placeholder);
+                    if (numberOf(retention) < before && !confirmed) {{
+                        e.preventDefault();
+                        askRetention(function() {{ confirmed = true; settingsForm.requestSubmit(); }});
+                        return;
+                    }}
+                    confirmed = false;
+                    saving = true;
+                }});
+                var restoreTiming = document.querySelector('[form=restore-form][value=timing]');
+                if (restoreTiming) restoreTiming.addEventListener('click', function(e) {{
+                    e.preventDefault();
+                    askRetention(function() {{ restoreTiming.form.requestSubmit(restoreTiming); }});
+                }});
                 window.addEventListener('beforeunload', function(e) {{
-                    if (saving || dirtyCount() === 0) return;
+                    if (saving) {{ saving = false; return; }}
+                    if (dirtyCount() === 0) return;
                     e.preventDefault();
                     e.returnValue = '';
                 }});
@@ -1094,7 +1166,8 @@ public static partial class LayoutProvider
 
             var toastStack = document.getElementById('toast-stack');
             if (toastStack) {{
-                Array.prototype.forEach.call(toastStack.querySelectorAll('.toast'), function(toast) {{
+                if (/[?&]flash=/.test(location.search)) history.replaceState(null, '', location.pathname);
+                Array.prototype.forEach.call(toastStack.querySelectorAll('.toast:not(.toast--fixed)'), function(toast) {{
                     function dismiss() {{
                         toast.classList.add('is-leaving');
                         window.setTimeout(function() {{ toast.remove(); }}, 220);

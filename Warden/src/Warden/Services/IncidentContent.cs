@@ -4,6 +4,8 @@ using Warden.Services.Layout;
 namespace Warden.Services;
 
 // content/incidents/*.md is scanned as ordinary pages by ContentService; this just filters/sorts that set for the status page and /api/status
+internal enum IncidentPhase { Planned, Active, Ended }
+
 internal static class IncidentContent
 {
     private const string FolderPrefix = "incidents/";
@@ -15,6 +17,14 @@ internal static class IncidentContent
     public static DateTimeOffset StartOf(DocumentationPage page) => ToInstant(page.Date ?? default);
 
     public static DateTimeOffset? EndOf(DocumentationPage page) => page.End is { } end ? ToInstant(end) : null;
+
+    public static IncidentPhase PhaseOf(DocumentationPage page, DateTimeOffset now) =>
+        now < StartOf(page) ? IncidentPhase.Planned
+        : EndOf(page) is { } end && end <= now ? IncidentPhase.Ended
+        : IncidentPhase.Active;
+
+    private static DateTimeOffset ElapsedEndOf(DocumentationPage page, DateTimeOffset now) =>
+        EndOf(page) is { } end && end < now ? end : now;
 
     // yaml hands back utc for Z, local for an explicit offset, unspecified for none; unspecified means server tz
     internal static DateTimeOffset ToInstant(DateTime value) => value.Kind switch
@@ -71,7 +81,7 @@ internal static class IncidentContent
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var page in InFolder(pages, maintenance: true))
         {
-            if (page.Monitors is not { Count: > 0 } monitors || page.End is null || MaintenanceBadgeClass(page, now) != "active")
+            if (page.Monitors is not { Count: > 0 } monitors || page.End is null || PhaseOf(page, now) != IncidentPhase.Active)
                 continue;
             foreach (var id in ExpandMonitors(monitors, allMonitorIds))
                 ids.Add(id);
@@ -87,7 +97,7 @@ internal static class IncidentContent
         var ids = new Dictionary<string, MonitorStatus>(StringComparer.Ordinal);
         foreach (var page in InFolder(pages, maintenance: false))
         {
-            if (page.Monitors is not { Count: > 0 } monitors || page.End is not null || StartOf(page) > now || IsNotice(page))
+            if (page.Monitors is not { Count: > 0 } monitors || PhaseOf(page, now) != IncidentPhase.Active || IsNotice(page))
                 continue;
             var status = IncidentStatus(page);
             foreach (var id in ExpandMonitors(monitors, allMonitorIds))
@@ -110,9 +120,10 @@ internal static class IncidentContent
     public static Dictionary<string, MonitorStatus> IncidentMonitorIdsOnDay(IReadOnlyList<DocumentationPage> pages, DateOnly day, IReadOnlyList<string> allMonitorIds)
     {
         var ids = new Dictionary<string, MonitorStatus>(StringComparer.Ordinal);
+        var now = DateTimeOffset.UtcNow;
         foreach (var page in InFolder(pages, maintenance: false))
         {
-            if (page.Monitors is not { Count: > 0 } monitors || !OverlapsDay(StartOf(page), EndOf(page) ?? DateTimeOffset.UtcNow, day) || IsNotice(page))
+            if (page.Monitors is not { Count: > 0 } monitors || PhaseOf(page, now) == IncidentPhase.Planned || !OverlapsDay(StartOf(page), ElapsedEndOf(page, now), day) || IsNotice(page))
                 continue;
             var status = IncidentStatus(page);
             foreach (var id in ExpandMonitors(monitors, allMonitorIds))
@@ -147,13 +158,14 @@ internal static class IncidentContent
     public static Dictionary<string, Dictionary<DateOnly, IncidentDay>> IncidentDays(IReadOnlyList<DocumentationPage> pages, DateOnly from, DateOnly to, IReadOnlyList<string> allMonitorIds)
     {
         var result = new Dictionary<string, Dictionary<DateOnly, IncidentDay>>(StringComparer.Ordinal);
+        var now = DateTimeOffset.UtcNow;
         foreach (var page in InFolder(pages, maintenance: false))
         {
             if (page.Monitors is not { Count: > 0 } monitors || IsNotice(page))
                 continue;
             var degraded = IncidentStatus(page) == MonitorStatus.Degraded;
             var start = StartOf(page);
-            var end = EndOf(page) ?? DateTimeOffset.UtcNow;
+            var end = ElapsedEndOf(page, now);
             var first = DateOnly.FromDateTime(start.UtcDateTime);
             var last = DateOnly.FromDateTime(end.UtcDateTime);
             if (first < from) first = from;
@@ -180,18 +192,31 @@ internal static class IncidentContent
         : maintenanceMonitorIds.Contains(monitorId) ? MonitorStatus.Maintenance
         : null;
 
-    public static string IncidentBadgeClass(DocumentationPage page) =>
-        page.End is not null ? "resolved"
+    public static string IncidentBadgeClass(DocumentationPage page, DateTimeOffset now) =>
+        PhaseOf(page, now) == IncidentPhase.Ended ? "resolved"
         : IsNotice(page) ? "notice"
+        : PhaseOf(page, now) == IncidentPhase.Planned ? "planned"
         : IncidentStatus(page) == MonitorStatus.Degraded ? "degraded"
         : "down";
 
-    public static string MaintenanceBadgeClass(DocumentationPage page, DateTimeOffset now)
+    public static string? MaintenanceBadgeClass(DocumentationPage page, DateTimeOffset now) =>
+        page.End is null ? null : PhaseOf(page, now) switch
+        {
+            IncidentPhase.Planned => "planned",
+            IncidentPhase.Active => "active",
+            _ => "ended",
+        };
+
+    public static string BadgeText(Rendering.Localization l, string badgeClass) => badgeClass switch
     {
-        var start = StartOf(page);
-        var end = EndOf(page);
-        return now < start ? "planned" : end is null || now <= end ? "active" : "ended";
-    }
+        "resolved" => l.StatusResolved,
+        "notice" => l.StatusNotice,
+        "degraded" => l.StatusDegraded,
+        "planned" => l.StatusMaintenancePlanned,
+        "active" => l.StatusMaintenanceActive,
+        "ended" => l.StatusMaintenanceEnded,
+        _ => l.StatusDown,
+    };
 
     // server-rendered UTC fallback (no-JS, screen readers before hydration); a script rewrites this to the viewer's own locale/timezone on load
     public static string TimeHtml(DateTimeOffset when)

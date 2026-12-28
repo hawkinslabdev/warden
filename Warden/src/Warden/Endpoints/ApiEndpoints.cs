@@ -43,7 +43,7 @@ internal static class ApiEndpoints
         var allMonitorIds = targets.Select(t => t.Id).ToList();
         var incidentMonitorIds = IncidentContent.ActiveIncidentMonitorIds(pages, now, allMonitorIds);
         var maintainedIds = IncidentContent.ActiveMaintenanceMonitorIds(pages, now, allMonitorIds);
-        var staleAfter = StatusEndpoints.StaleAfter(TimeSpan.FromSeconds(Math.Max(5, monitoring?.IntervalSeconds ?? MonitorScheduler.DefaultIntervalSeconds)));
+        var staleAfter = StatusEndpoints.StaleAfter(MonitorScheduler.CheckInterval(monitoring));
         var monitors = targets.Select(t =>
         {
             var latest = store.GetLatest(t.Id);
@@ -67,12 +67,12 @@ internal static class ApiEndpoints
 
         var incidents = IncidentContent
             .RecentIncidents(pages, now, monitoring?.IncidentWindowDays ?? IncidentContent.DefaultIncidentWindowDays, monitoring?.IncidentMaxShown ?? IncidentContent.DefaultIncidentMaxShown)
-            .Select(p => new ApiIncident(p.Path, p.Title, p.Description, ToLocal(IncidentContent.StartOf(p)), ToLocalOrNull(IncidentContent.EndOf(p)), IncidentContent.IncidentBadgeClass(p), p.Pinned))
+            .Select(p => new ApiIncident(p.Path, p.Title, p.Description, ToLocal(IncidentContent.StartOf(p)), ToLocalOrNull(IncidentContent.EndOf(p)), IncidentContent.IncidentBadgeClass(p, now), p.Pinned))
             .ToList();
 
         var maintenance = IncidentContent
             .UpcomingMaintenance(pages, now, monitoring?.MaintenanceWindowDays ?? IncidentContent.DefaultMaintenanceWindowDays, monitoring?.MaintenanceMaxShown ?? IncidentContent.DefaultMaintenanceMaxShown)
-            .Select(p => new ApiMaintenanceWindow(p.Path, p.Title, ToLocal(IncidentContent.StartOf(p)), ToLocal(IncidentContent.EndOf(p)!.Value), p.Description, IncidentContent.MaintenanceBadgeClass(p, now)))
+            .Select(p => new ApiMaintenanceWindow(p.Path, p.Title, ToLocal(IncidentContent.StartOf(p)), ToLocal(IncidentContent.EndOf(p)!.Value), p.Description, IncidentContent.MaintenanceBadgeClass(p, now)!))
             .ToList();
 
         return TypedResults.Ok(new StatusApiResponse(monitors, incidents, maintenance, TimeZoneInfo.Local.Id));

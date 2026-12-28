@@ -14,8 +14,7 @@ public sealed class GitContentSyncService(GitSyncOptions options, string content
         if (!options.Enabled)
             return;
 
-        var isCheckout = Directory.Exists(Path.Combine(contentRoot, ".git"));
-        if (!isCheckout)
+        if (!IsCheckout)
         {
             if (string.IsNullOrWhiteSpace(options.Url))
             {
@@ -23,11 +22,7 @@ public sealed class GitContentSyncService(GitSyncOptions options, string content
                 return;
             }
 
-            if (!await CloneIntoAsync(stoppingToken))
-            {
-                logger.LogWarning("git clone of {Url} into {ContentRoot} failed; git sync is disabled", options.Url, contentRoot);
-                return;
-            }
+            await SyncAsync(stoppingToken);
         }
 
         if (!CronSchedule.TryParse(options.Cron, out var cron))
@@ -43,8 +38,28 @@ public sealed class GitContentSyncService(GitSyncOptions options, string content
             var delay = cron.NextOccurrence(DateTime.Now) - DateTime.Now;
             try { await Task.Delay(delay, stoppingToken); } catch (OperationCanceledException) { break; }
 
-            await RunGitAsync(["pull", "--ff-only"], contentRoot, stoppingToken);
+            await SyncAsync(stoppingToken);
         }
+    }
+
+    private bool IsCheckout => Directory.Exists(Path.Combine(contentRoot, ".git"));
+
+    internal async Task<bool> SyncAsync(CancellationToken ct)
+    {
+        if (IsCheckout)
+            return await RunGitAsync(["pull", "--ff-only"], contentRoot, ct);
+
+        try
+        {
+            if (await CloneIntoAsync(ct))
+                return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not move the cloned files into {ContentRoot}", contentRoot);
+        }
+        logger.LogWarning("git clone of {Url} into {ContentRoot} failed; retried at the next Git:Cron run", options.Url, contentRoot);
+        return false;
     }
 
     private static string FormatIn(TimeSpan span) => span switch
@@ -71,7 +86,7 @@ public sealed class GitContentSyncService(GitSyncOptions options, string content
     private void MergeMove(string source, string dest)
     {
         Directory.CreateDirectory(dest);
-        foreach (var entry in Directory.GetFileSystemEntries(source))
+        foreach (var entry in Directory.GetFileSystemEntries(source).OrderBy(e => Path.GetFileName(e) == ".git"))
         {
             if (File.ResolveLinkTarget(entry, returnFinalTarget: false) is not null)
             {

@@ -189,6 +189,22 @@ public sealed class SecurityAuditFixIntegrationTests : IClassFixture<AdminWebApp
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Contains("flash=stale-form", response.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task LoggingOutEndsTheSessionWhenTheProviderHasNoSignOutEndpoint()
+    {
+        using var client = _factory.SignedInClient();
+        var html = await client.GetStringAsync("/admin", CancellationToken.None);
+        const string marker = "name=\"__RequestVerificationToken\" value=\"";
+        var start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+
+        var response = await client.PostAsync("/auth/logout", new FormUrlEncodedContent(
+            [KeyValuePair.Create("__RequestVerificationToken", html[start..html.IndexOf('"', start)])]), CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.ToString());
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal));
+    }
 }
 
 /// <summary>W1-4 and W3-1 need the public host, not the admin one.</summary>

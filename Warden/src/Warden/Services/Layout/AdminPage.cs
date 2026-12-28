@@ -12,6 +12,13 @@ internal static class AdminPage
     /// <summary>The one form every settings section posts to; the action bar saves it as a whole.</summary>
     public const string SettingsFormId = "admin-settings";
 
+    public static readonly IReadOnlyDictionary<string, string[]> SectionKeys = new Dictionary<string, string[]>
+    {
+        ["monitors"] = ["targets"],
+        ["webhooks"] = ["webhooks", "webhookCooldownMinutes"],
+        ["timing"] = ["intervalSeconds", "retentionDays"],
+    };
+
     public static string Render(
         MonitoringConfig? monitoring,
         IReadOnlyDictionary<string, MonitorStatus> statuses,
@@ -20,7 +27,11 @@ internal static class AdminPage
         AntiforgeryTokenSet tokens,
         string? subject,
         string? flash,
-        string? draft)
+        IncidentDraft? draft,
+        string revision,
+        IReadOnlySet<string> overridden,
+        bool canUndo,
+        string? configError)
     {
         var l = Localization.Current;
         var prefix = basePath.TrimEnd('/');
@@ -30,19 +41,26 @@ internal static class AdminPage
         sb.Append("<link rel=\"stylesheet\" href=\"").Append(prefix).Append("/css/air-datepicker.css\">")
           .Append("<script src=\"").Append(prefix).Append("/js/air-datepicker.js\" defer></script>");
         AppendHeader(sb, prefix, auth, tokens, subject);
-        AppendFlash(sb, flash);
+        AppendFlash(sb, flash, canUndo, configError);
 
-        if (!string.IsNullOrEmpty(draft))
+        if (draft is not null)
             AppendDraft(sb, draft);
+
+        if (monitoring is null)
+        {
+            AppendMonitors(sb, targets, statuses, overridden);
+            return sb.ToString();
+        }
 
         sb.Append("<form method=\"post\" action=\"").Append(prefix).Append(auth.AdminPath).Append("/settings\" id=\"")
           .Append(SettingsFormId).Append("\" data-dirty-form>");
         AppendToken(sb, tokens);
+        AppendRevision(sb, revision);
         // empty when scripting is off, which the server reads as "leave the order alone"
         sb.Append("<input type=\"hidden\" name=\"order\" id=\"admin-order\">");
-        AppendMonitors(sb, targets, statuses);
-        AppendWebhooks(sb, monitoring, prefix + auth.AdminPath + "/webhook-remove");
-        AppendTiming(sb, monitoring);
+        AppendMonitors(sb, targets, statuses, overridden);
+        AppendWebhooks(sb, monitoring, prefix + auth.AdminPath + "/webhook-remove", overridden);
+        AppendTiming(sb, monitoring, overridden);
         AppendActionBar(sb, l);
         sb.Append("</form>");
 
@@ -52,7 +70,10 @@ internal static class AdminPage
         sb.Append("<form method=\"post\" action=\"").Append(prefix).Append(auth.AdminPath).Append("/webhook-test\" id=\"webhook-action-form\" hidden>");
         AppendToken(sb, tokens);
         sb.Append("</form>");
+        AppendActionForm(sb, prefix, auth, tokens, revision, "undo");
+        AppendActionForm(sb, prefix, auth, tokens, revision, "restore");
         AppendResetDialog(sb, l);
+        AppendRetentionDialog(sb, l);
         return sb.ToString();
     }
 
@@ -73,26 +94,35 @@ internal static class AdminPage
     }
 
     // inline, so it never covers the save bar
-    private static void AppendFlash(StringBuilder sb, string? flash)
+    private static void AppendFlash(StringBuilder sb, string? flash, bool canUndo, string? configError)
     {
         sb.Append("<div class=\"toast-stack\" id=\"toast-stack\" role=\"status\" aria-live=\"polite\">");
+        if (configError is not null)
+            sb.Append("<div class=\"toast toast--bad toast--fixed\"><span>").Append(E(configError)).Append("</span></div>");
         if (!string.IsNullOrEmpty(flash) && Flash(flash) is var (tone, text))
-            sb.Append("<div class=\"toast toast--").Append(tone).Append("\"><span>").Append(E(text)).Append("</span></div>");
+        {
+            sb.Append("<div class=\"toast toast--").Append(tone).Append("\"><span>").Append(E(text)).Append("</span>");
+            if (canUndo && tone == "ok")
+                sb.Append("<button type=\"submit\" class=\"admin-btn\" form=\"undo-form\">")
+                  .Append(E(Localization.Current.AdminUndo)).Append("</button>");
+            sb.Append("</div>");
+        }
         sb.Append("</div>");
     }
 
-    private static void AppendDraft(StringBuilder sb, string draft)
+    private static void AppendDraft(StringBuilder sb, IncidentDraft draft)
     {
         var l = Localization.Current;
         OpenSection(sb, l.AdminIncidentFileHeading);
-        sb.Append("<p class=\"admin-note\">").Append(l.AdminIncidentFileNote).Append("</p>");
-        sb.Append("<pre class=\"admin-draft\"><code>").Append(E(draft)).Append("</code></pre></section>");
+        sb.Append("<p class=\"admin-note\">").Append(E(l.AdminIncidentSaveAs)).Append(" <code>")
+          .Append(E("content/incidents/" + draft.FileName())).Append("</code></p>");
+        sb.Append("<pre class=\"admin-draft\"><code>").Append(E(draft.Markdown())).Append("</code></pre></section>");
     }
 
-    private static void AppendMonitors(StringBuilder sb, IReadOnlyList<MonitorTarget> targets, IReadOnlyDictionary<string, MonitorStatus> statuses)
+    private static void AppendMonitors(StringBuilder sb, IReadOnlyList<MonitorTarget> targets, IReadOnlyDictionary<string, MonitorStatus> statuses, IReadOnlySet<string> overridden)
     {
         var l = Localization.Current;
-        OpenSection(sb, l.AdminMonitorsHeading);
+        OpenSection(sb, l.AdminMonitorsHeading, "monitors", overridden);
 
         if (targets.Count == 0)
         {
@@ -125,8 +155,8 @@ internal static class AdminPage
             sb.Append("<span class=\"admin-row-name\" title=\"").Append(E(target.Id)).Append(" &middot; ").Append(E(target.Type))
               .Append("\">").Append(E(target.Name)).Append("</span>");
             sb.Append("<span class=\"admin-badge select-none\">").Append(E(label)).Append("</span>");
-            AppendSwitch(sb, $"enabled:{target.Id}", l.AdminEnabled, target.Enabled != false);
-            AppendSwitch(sb, $"hidden:{target.Id}", l.AdminHidden, target.Hidden == true);
+            AppendSwitch(sb, $"enabled:{target.Id}", l.AdminEnabled, target.Enabled != false, l.AdminEnabledHint);
+            AppendSwitch(sb, $"hidden:{target.Id}", l.AdminHidden, target.Hidden == true, l.AdminHiddenHint);
 
             sb.Append("<details class=\"admin-more\"><summary class=\"icon-btn\" aria-label=\"")
               .Append(E(l.AdminMoreFor(target.Name))).Append("\" data-tip=\"").Append(E(l.AdminMore)).Append("\">")
@@ -144,12 +174,12 @@ internal static class AdminPage
         sb.Append("</ul></section>");
     }
 
-    private static void AppendWebhooks(StringBuilder sb, MonitoringConfig? monitoring, string removeHref)
+    private static void AppendWebhooks(StringBuilder sb, MonitoringConfig? monitoring, string removeHref, IReadOnlySet<string> overridden)
     {
         var l = Localization.Current;
         var webhooks = monitoring?.Webhooks ?? [];
 
-        OpenSection(sb, l.AdminWebhooksHeading);
+        OpenSection(sb, l.AdminWebhooksHeading, "webhooks", overridden);
         sb.Append("<div class=\"admin-rows\">");
 
         // one blank row is the "add another" affordance; a stack of them reads as broken config
@@ -157,10 +187,14 @@ internal static class AdminPage
         {
             var hook = i < webhooks.Count ? webhooks[i] : null;
             var header = hook?.Headers?.FirstOrDefault();
-            sb.Append("<div class=\"admin-grid admin-grid--hook\">");
-            AppendText(sb, "url", l.AdminWebhookUrl, hook?.Url, null, "url");
+            if (hook is null)
+                sb.Append("<details class=\"admin-add\"><summary class=\"icon-btn\" aria-label=\"").Append(E(l.AdminWebhookAdd))
+                  .Append("\" data-tip=\"").Append(E(l.AdminWebhookAdd)).Append("\">")
+                  .Append(Icon("<path d=\"M12 5v14\"/><path d=\"M5 12h14\"/>")).Append("</summary>");
+            sb.Append("<div class=\"admin-grid admin-grid--hook\" data-hook>");
+            AppendText(sb, "url", l.AdminWebhookUrl, hook?.Url, null, "url", title: l.AdminWebhookUrlHint, pattern: "https?://.+");
             AppendText(sb, "headerName", l.AdminWebhookHeaderName, header?.Key, null, "text");
-            AppendText(sb, "headerValue", l.AdminWebhookHeaderValue, null, null, "password",
+            AppendText(sb, "headerValue", l.AdminWebhookHeaderValue, null, header is null ? null : "••••••••", "password",
                 title: header is null ? null : l.AdminWebhookSecretKept);
             sb.Append("<label class=\"admin-field admin-field--switch\"><span class=\"admin-field-label\">").Append(E(l.AdminWebhookEnabled))
               .Append("</span><span class=\"admin-switch-box\"><input class=\"admin-switch-input\" type=\"checkbox\" role=\"switch\" name=\"webhookEnabled:")
@@ -173,32 +207,34 @@ internal static class AdminPage
                   .Append("</summary><div class=\"admin-more-body admin-menu\">")
                   .Append("<button type=\"submit\" class=\"admin-menu-item\" form=\"webhook-action-form\" name=\"test\" value=\"").Append(i).Append("\">")
                   .Append(Icon("<path d=\"m22 2-7 20-4-9-9-4Z\"/><path d=\"M22 2 11 13\"/>")).Append(E(l.AdminWebhookTest)).Append("</button>")
-                  .Append("<button type=\"submit\" class=\"admin-menu-item admin-menu-item--danger\" form=\"webhook-action-form\" formaction=\"").Append(E(removeHref))
+                  .Append("<button type=\"submit\" class=\"admin-menu-item admin-menu-item--danger\" data-hook-remove form=\"webhook-action-form\" formaction=\"").Append(E(removeHref))
                   .Append("\" name=\"remove\" value=\"").Append(E(hook.Url)).Append("\">")
                   .Append(Icon("<path d=\"M3 6h18\"/><path d=\"M8 6V4h8v2\"/><path d=\"M19 6l-1 14H6L5 6\"/>")).Append(E(l.AdminWebhookRemove)).Append("</button>")
                   .Append("</div></details>");
             else
                 sb.Append("<span></span>");
-            sb.Append("</div>");
+            sb.Append(hook is null ? "</div></details>" : "</div>");
         }
 
+        sb.Append("</div><div class=\"admin-grid admin-cooldown\">");
+        AppendNumber(sb, "webhookCooldownMinutes", l.AdminCooldown, monitoring?.WebhookCooldownMinutes, 0, 10_080, placeholder: "0");
         sb.Append("</div></section>");
     }
 
-    private static void AppendTiming(StringBuilder sb, MonitoringConfig? monitoring)
+    private static void AppendTiming(StringBuilder sb, MonitoringConfig? monitoring, IReadOnlySet<string> overridden)
     {
         var l = Localization.Current;
-        OpenSection(sb, l.AdminTimingHeading);
-        sb.Append("<div class=\"admin-grid\">");
-        AppendNumber(sb, "intervalSeconds", l.AdminInterval, monitoring?.IntervalSeconds, 5, 86_400);
-        AppendNumber(sb, "retentionDays", l.AdminRetention, monitoring?.RetentionDays, 1, 3650);
-        AppendNumber(sb, "webhookCooldownMinutes", l.AdminCooldown, monitoring?.WebhookCooldownMinutes, 0, 10_080);
+        OpenSection(sb, l.AdminTimingHeading, "timing", overridden);
+        sb.Append("<div class=\"admin-grid\" data-history-limit=\"").Append(Endpoints.AdminEndpoints.MaxHeartbeatsPerMonitor)
+          .Append("\" data-history-message=\"").Append(E(l.AdminFlashHistoryTooLarge)).Append("\">");
+        AppendNumber(sb, "intervalSeconds", l.AdminInterval, monitoring?.IntervalSeconds, 5, 86_400, placeholder: MonitorScheduler.DefaultIntervalSeconds.ToString());
+        AppendNumber(sb, "retentionDays", l.AdminRetention, monitoring?.RetentionDays, 1, 3650, placeholder: MonitorScheduler.DefaultRetentionDays.ToString());
         sb.Append("</div></section>");
     }
 
     private static void AppendActionBar(StringBuilder sb, Localization l) =>
         sb.Append("<div class=\"admin-actionbar\" id=\"admin-actionbar\">")
-          .Append("<span class=\"admin-actionbar-count select-none\" hidden>").Append(E(l.AdminUnsavedChanges)).Append("</span>")
+          .Append("<span class=\"admin-actionbar-count select-none\" role=\"status\" hidden>").Append(E(l.AdminUnsavedChanges)).Append("</span>")
           .Append("<button type=\"button\" class=\"admin-btn\" id=\"admin-discard\">").Append(E(l.AdminDiscard))
           .Append("</button><button type=\"submit\" class=\"admin-btn admin-btn--primary\">")
           .Append(E(l.AdminSaveChanges)).Append("</button></div>");
@@ -271,6 +307,27 @@ internal static class AdminPage
           .Append("<button value=\"confirm\" class=\"admin-btn admin-btn--danger\" id=\"reset-confirm\">")
           .Append(E(l.AdminResetConfirm)).Append("</button></form></dialog>");
 
+    private static void AppendActionForm(StringBuilder sb, string prefix, AuthOptions auth, AntiforgeryTokenSet tokens, string revision, string action)
+    {
+        sb.Append("<form method=\"post\" action=\"").Append(prefix).Append(auth.AdminPath).Append('/').Append(action)
+          .Append("\" id=\"").Append(action).Append("-form\" hidden>");
+        AppendToken(sb, tokens);
+        AppendRevision(sb, revision);
+        sb.Append("</form>");
+    }
+
+    private static void AppendRevision(StringBuilder sb, string revision) =>
+        sb.Append("<input type=\"hidden\" name=\"revision\" value=\"").Append(revision).Append("\">");
+
+    private static void AppendRetentionDialog(StringBuilder sb, Localization l) =>
+        sb.Append("<dialog id=\"retention-dialog\" class=\"admin-dialog\" aria-labelledby=\"retention-title\">")
+          .Append("<h2 id=\"retention-title\" class=\"admin-dialog-title\">").Append(E(l.AdminRetentionDialogTitle)).Append("</h2>")
+          .Append("<p class=\"admin-dialog-body\">").Append(E(l.AdminRetentionDialogBody)).Append("</p>")
+          .Append("<form method=\"dialog\" class=\"admin-dialog-actions\">")
+          .Append("<button value=\"cancel\" class=\"admin-btn\" autofocus>").Append(E(l.AdminCancel)).Append("</button>")
+          .Append("<button value=\"confirm\" class=\"admin-btn admin-btn--danger\">")
+          .Append(E(l.AdminRetentionConfirm)).Append("</button></form></dialog>");
+
     /// <summary>Flash keys are a closed set, so an unknown one renders nothing rather than echoing the query.</summary>
     private static (string Tone, string Text)? Flash(string key)
     {
@@ -278,8 +335,15 @@ internal static class AdminPage
         return key switch
         {
             "saved" => ("ok", l.AdminFlashSaved),
+            "undone" => ("ok", l.AdminFlashUndone),
+            "restored" => ("ok", l.AdminFlashRestored),
+            "saved-not-applied" => ("bad", l.AdminFlashSavedNotApplied),
+            "settings-changed" => ("bad", l.AdminFlashSettingsChanged),
+            "missing-webhook-secret" => ("bad", l.AdminFlashMissingWebhookSecret),
+            "too-many-webhooks" => ("bad", l.AdminFlashTooManyWebhooks),
             "reset" => ("ok", l.AdminFlashReset),
-            "draft-ready" => ("warn", l.AdminFlashDraftReady),
+            "draft-ready" => ("ok", l.AdminFlashDraftCreated),
+            "draft-too-long" => ("warn", l.AdminFlashDraftReady),
             "write-failed" => ("bad", l.AdminFlashWriteFailed),
             "unknown-monitor" => ("bad", l.AdminFlashUnknownMonitor),
             "bad-webhook-url" => ("bad", l.AdminFlashBadWebhookUrl),
@@ -301,6 +365,20 @@ internal static class AdminPage
         sb.Append("<section class=\"admin-section\"><h2 class=\"admin-section-title select-none\">")
           .Append(E(heading)).Append("</h2>");
 
+    private static void OpenSection(StringBuilder sb, string heading, string section, IReadOnlySet<string> overridden)
+    {
+        sb.Append("<section class=\"admin-section\"><div class=\"admin-section-head\"><h2 class=\"admin-section-title select-none\">")
+          .Append(E(heading)).Append("</h2>");
+        if (overridden.Contains(section))
+        {
+            var l = Localization.Current;
+            sb.Append("<button type=\"submit\" class=\"icon-btn\" form=\"restore-form\" name=\"section\" value=\"").Append(section)
+              .Append("\" aria-label=\"").Append(E(l.AdminRestoreLabel(heading))).Append("\" data-tip=\"").Append(E(l.AdminRestoreHint)).Append("\">")
+              .Append(Icon("<path d=\"M3 12a9 9 0 1 0 3-6.7L3 8\"/><path d=\"M3 3v5h5\"/>")).Append("</button>");
+        }
+        sb.Append("</div>");
+    }
+
     private static string Icon(string paths) =>
         "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">"
         + paths + "</svg>";
@@ -316,8 +394,8 @@ internal static class AdminPage
           .Append("<circle cx=\"9\" cy=\"18\" r=\"1.6\"/><circle cx=\"15\" cy=\"18\" r=\"1.6\"/></svg></button>");
     }
 
-    private static void AppendSwitch(StringBuilder sb, string name, string label, bool value) =>
-        sb.Append("<label class=\"admin-switch\"><input class=\"admin-switch-input\" type=\"checkbox\" role=\"switch\" name=\"")
+    private static void AppendSwitch(StringBuilder sb, string name, string label, bool value, string hint) =>
+        sb.Append("<label class=\"admin-switch\" title=\"").Append(E(hint)).Append("\"><input class=\"admin-switch-input\" type=\"checkbox\" role=\"switch\" name=\"")
           .Append(E(name)).Append('"').Append(value ? " checked" : "")
           .Append("><span class=\"admin-switch-label\">").Append(E(label)).Append("</span></label>");
 
@@ -328,7 +406,7 @@ internal static class AdminPage
           .Append(placeholder is null ? "" : $" placeholder=\"{E(placeholder)}\"")
           .Append(value is { } v ? $" value=\"{v}\"" : "").Append("></label>");
 
-    private static void AppendText(StringBuilder sb, string name, string label, string? value, string? placeholder, string type, string extraClass = "", bool required = false, int maxLength = 0, string? title = null)
+    private static void AppendText(StringBuilder sb, string name, string label, string? value, string? placeholder, string type, string extraClass = "", bool required = false, int maxLength = 0, string? title = null, string? pattern = null)
     {
         sb.Append("<label class=\"admin-field ").Append(extraClass).Append("\"><span class=\"admin-field-label\">")
           .Append(E(label)).Append("</span><input class=\"admin-input\" type=\"").Append(type)
@@ -336,6 +414,7 @@ internal static class AdminPage
         if (value is { Length: > 0 }) sb.Append(" value=\"").Append(E(value)).Append('"');
         if (placeholder is { Length: > 0 }) sb.Append(" placeholder=\"").Append(E(placeholder)).Append('"');
         if (title is { Length: > 0 }) sb.Append(" title=\"").Append(E(title)).Append('"');
+        if (pattern is { Length: > 0 }) sb.Append(" pattern=\"").Append(E(pattern)).Append('"');
         if (type == "password") sb.Append(" autocomplete=\"new-password\"");
         if (maxLength > 0) sb.Append(" maxlength=\"").Append(maxLength).Append('"');
         if (required) sb.Append(" required");

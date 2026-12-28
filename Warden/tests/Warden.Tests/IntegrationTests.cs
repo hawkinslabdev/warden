@@ -53,6 +53,18 @@ public sealed class IntegrationTests : IClassFixture<WardenWebApplicationFactory
 
     public IntegrationTests(WardenWebApplicationFactory factory) => _factory = factory;
 
+    [Theory]
+    [InlineData("/warden.css", HttpStatusCode.OK)]
+    [InlineData("/warden.js", HttpStatusCode.OK)]
+    [InlineData("/", HttpStatusCode.ServiceUnavailable)]
+    public async Task AltchaGate_ServesPageAssetsButNotPages(string path, HttpStatusCode expected)
+    {
+        using var app = _factory.WithWebHostBuilder(b => b.UseSetting("Altcha:Enabled", "true"));
+        using var client = app.CreateClient();
+
+        Assert.Equal(expected, (await client.GetAsync(path)).StatusCode);
+    }
+
     [Fact]
     public async Task AltchaModuleLoadsFromTheMountedSiteBeforeVerification()
     {

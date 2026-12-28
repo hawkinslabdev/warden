@@ -41,6 +41,8 @@ public static class AltchaGate
             // feed readers cannot solve a challenge
             if (path.StartsWithSegments("/altcha") || path.StartsWithSegments("/health") || path.StartsWithSegments("/api")
                 || path.Equals("/incidents/feed.xml", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/warden.css", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/warden.js", StringComparison.OrdinalIgnoreCase)
                 || (adminPath is not null && path.StartsWithSegments(adminPath))
                 || (authPath is not null && path.StartsWithSegments(authPath)))
             {

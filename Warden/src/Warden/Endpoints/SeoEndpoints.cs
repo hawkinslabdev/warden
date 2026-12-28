@@ -74,9 +74,10 @@ internal static class SeoEndpoints
         var pages = await content.GetAllPagesAsync(context.RequestAborted);
         var title = content.SiteConfig?.Title ?? "Warden";
 
+        var now = DateTimeOffset.UtcNow;
         var entries = pages
             .Where(p => p.OriginalRelativePath?.StartsWith("incidents/", StringComparison.Ordinal) == true)
-            .Select(p => (Page: p, Updated: IncidentContent.EndOf(p) ?? IncidentContent.StartOf(p)))
+            .Select(p => (Page: p, Updated: IncidentContent.EndOf(p) is { } end && end <= now ? end : IncidentContent.StartOf(p)))
             .OrderByDescending(e => e.Updated)
             .Take(FeedMaxEntries)
             .ToList();
@@ -101,7 +102,7 @@ internal static class SeoEndpoints
             foreach (var (page, updated) in entries)
             {
                 var url = $"{origin}{UrlPaths.Href(basePath, page.Path)}";
-                var state = page.Maintenance ? IncidentContent.MaintenanceBadgeClass(page, DateTimeOffset.UtcNow) : IncidentContent.IncidentBadgeClass(page);
+                var state = page.Maintenance ? IncidentContent.MaintenanceBadgeClass(page, now) : IncidentContent.IncidentBadgeClass(page, now);
                 await xml.WriteStartElementAsync(null, "entry", null);
                 await xml.WriteElementStringAsync(null, "id", null, url);
                 await xml.WriteElementStringAsync(null, "title", null, page.Title);
@@ -111,7 +112,7 @@ internal static class SeoEndpoints
                 await xml.WriteAttributeStringAsync(null, "href", null, url);
                 await xml.WriteEndElementAsync();
                 await xml.WriteStartElementAsync(null, "category", null);
-                await xml.WriteAttributeStringAsync(null, "term", null, page.Maintenance ? $"maintenance/{state}" : $"incident/{state}");
+                await xml.WriteAttributeStringAsync(null, "term", null, (page.Maintenance ? "maintenance" : "incident") + (state is null ? "" : $"/{state}"));
                 await xml.WriteEndElementAsync();
                 if (!string.IsNullOrWhiteSpace(page.Description))
                     await xml.WriteElementStringAsync(null, "summary", null, page.Description);

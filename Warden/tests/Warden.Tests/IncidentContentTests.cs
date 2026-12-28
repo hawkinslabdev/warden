@@ -45,9 +45,37 @@ public sealed class IncidentContentTests
     public void IncidentBadgeClass_ReflectsResolution()
     {
         var now = DateTime.UtcNow;
-        Assert.Equal("down", IncidentContent.IncidentBadgeClass(Page("incidents/a.md", now)));
-        Assert.Equal("resolved", IncidentContent.IncidentBadgeClass(Page("incidents/a.md", now, end: now)));
+        Assert.Equal("down", IncidentContent.IncidentBadgeClass(Page("incidents/a.md", now), now));
+        Assert.Equal("resolved", IncidentContent.IncidentBadgeClass(Page("incidents/a.md", now, end: now), now));
     }
+
+    [Fact]
+    public void IncidentWithAFutureEnd_StaysActiveUntilThen()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var page = Page("incidents/a.md", now.AddHours(-1).UtcDateTime, end: now.AddHours(1).UtcDateTime, monitors: ["forgejo"]);
+
+        Assert.Equal("down", IncidentContent.IncidentBadgeClass(page, now));
+        Assert.Equal(MonitorStatus.Down, IncidentContent.ActiveIncidentMonitorIds([page], now, ["forgejo"])["forgejo"]);
+        Assert.Equal("resolved", IncidentContent.IncidentBadgeClass(page, now.AddHours(2)));
+        Assert.Empty(IncidentContent.ActiveIncidentMonitorIds([page], now.AddHours(2), ["forgejo"]));
+    }
+
+    [Fact]
+    public void IncidentWithAFutureStart_IsPlannedAndMarksNoDay()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var page = Page("incidents/a.md", now.AddMinutes(5).UtcDateTime, monitors: ["forgejo"]);
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+
+        Assert.Equal("planned", IncidentContent.IncidentBadgeClass(page, now));
+        Assert.Empty(IncidentContent.IncidentMonitorIdsOnDay([page], today, ["forgejo"]));
+        Assert.Empty(IncidentContent.IncidentDays([page], today, today, ["forgejo"]));
+    }
+
+    [Fact]
+    public void MaintenanceWithoutAnEnd_HasNoBadge() =>
+        Assert.Null(IncidentContent.MaintenanceBadgeClass(Page("incidents/a.md", DateTime.UtcNow.AddHours(-1), maintenance: true), DateTimeOffset.UtcNow));
 
     [Fact]
     public void MaintenanceBadgeClass_ReflectsPlannedActiveEnded()
@@ -190,7 +218,7 @@ public sealed class IncidentContentTests
         Assert.Empty(IncidentContent.ActiveIncidentMonitorIds(pages, DateTimeOffset.UtcNow, ["forgejo"]));
         Assert.Empty(IncidentContent.IncidentMonitorIdsOnDay(pages, DateOnly.FromDateTime(now), ["forgejo"]));
         Assert.Single(IncidentContent.RecentIncidents(pages, DateTimeOffset.UtcNow, 7, 10));
-        Assert.Equal("notice", IncidentContent.IncidentBadgeClass(pages[0]));
+        Assert.Equal("notice", IncidentContent.IncidentBadgeClass(pages[0], now));
     }
 
     [Fact]

@@ -76,7 +76,7 @@ We're upgrading the database behind Forgejo. Expect brief interruptions.
 | | Needs | Badge |
 |---|---|---|
 | Maintenance window | `start` and `end` | **Planned** before `start`, **Active** until `end`, then gone from the status page |
-| Incident | `start` | **Down** until you add `end`, then **Resolved**. Add `status: degraded` for a partial outage, or `status: notice` for an announcement that affects nothing. |
+| Incident | `start` | **Planned** before `start`, **Down** until `end`, then **Resolved**. Without `end` it stays **Down**. Add `status: degraded` for a partial outage, or `status: notice` for an announcement that affects nothing. |
 
 A resolved incident stays under **Incidents** for `incidentWindowDays` (7 by default). Both keep their own URL permanently. Add `pinned: true` to keep one on the page regardless of age, sorted first. Every incident and window is also in the Atom feed at `/incidents/feed.xml`.
 

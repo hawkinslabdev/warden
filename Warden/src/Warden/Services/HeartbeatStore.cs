@@ -41,6 +41,13 @@ public sealed class HeartbeatStore
             );
             CREATE INDEX IF NOT EXISTS idx_heartbeats_monitor_time ON heartbeats(monitor_id, timestamp);
             CREATE INDEX IF NOT EXISTS idx_heartbeats_time ON heartbeats(timestamp);
+            CREATE TABLE IF NOT EXISTS monitor_states (
+                monitor_id TEXT PRIMARY KEY,
+                down INTEGER NOT NULL,
+                alert_due INTEGER NOT NULL,
+                recovery_due INTEGER NOT NULL,
+                alerted_at INTEGER
+            );
             """;
         create.ExecuteNonQuery();
 
@@ -171,6 +178,42 @@ public sealed class HeartbeatStore
         select.Parameters.AddWithValue("$monitorId", monitorId);
         using var reader = select.ExecuteReader();
         return reader.Read() ? ReadRecord(reader, monitorId) : null;
+    }
+
+    internal MonitorState? GetMonitorState(string monitorId)
+    {
+        using var connection = Open();
+        using var select = connection.CreateCommand();
+        select.CommandText = "SELECT down, alert_due, recovery_due, alerted_at FROM monitor_states WHERE monitor_id = $monitorId;";
+        select.Parameters.AddWithValue("$monitorId", monitorId);
+        using var reader = select.ExecuteReader();
+        return reader.Read()
+            ? new MonitorState(
+                Down: reader.GetBoolean(0),
+                Failures: 0,
+                AlertDue: reader.GetBoolean(1),
+                RecoveryDue: reader.GetBoolean(2),
+                AlertedAt: reader.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)))
+            : null;
+    }
+
+    internal void SaveMonitorState(string monitorId, MonitorState state)
+    {
+        using var connection = Open();
+        using var upsert = connection.CreateCommand();
+        upsert.CommandText = """
+            INSERT INTO monitor_states (monitor_id, down, alert_due, recovery_due, alerted_at)
+            VALUES ($monitorId, $down, $alertDue, $recoveryDue, $alertedAt)
+            ON CONFLICT(monitor_id) DO UPDATE SET
+                down = excluded.down, alert_due = excluded.alert_due,
+                recovery_due = excluded.recovery_due, alerted_at = excluded.alerted_at;
+            """;
+        upsert.Parameters.AddWithValue("$monitorId", monitorId);
+        upsert.Parameters.AddWithValue("$down", state.Down);
+        upsert.Parameters.AddWithValue("$alertDue", state.AlertDue);
+        upsert.Parameters.AddWithValue("$recoveryDue", state.RecoveryDue);
+        upsert.Parameters.AddWithValue("$alertedAt", (object?)state.AlertedAt?.ToUnixTimeMilliseconds() ?? DBNull.Value);
+        upsert.ExecuteNonQuery();
     }
 
     public IReadOnlyList<DailyStatus> GetDailyStatus(string monitorId, int days, double? degradedBelowPercent = null) =>

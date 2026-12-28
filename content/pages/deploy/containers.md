@@ -19,7 +19,7 @@ services:
       - ./data:/app/data
 ```
 
-`content/` is your pages and config. `data/` is `warden.db` (check history) and `keys/` (admin session keys). Both are bind mounts, so recreating the container doesn't delete them. Start it:
+`content/` is your pages and config. `data/` is `warden.db` (check history, alert state) and `keys/` (admin session keys). Both are bind mounts, so recreating the container doesn't delete them. Start it:
 
 ```bash
 mkdir -p data && chown -R 1654:1654 data

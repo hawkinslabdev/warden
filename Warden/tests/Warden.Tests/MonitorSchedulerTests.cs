@@ -394,6 +394,142 @@ public sealed class MonitorSchedulerTransitionTests : IDisposable
         Assert.Equal(["down", "up"], _net.Webhooks);
     }
 
+    [Fact]
+    public async Task DisabledMidOutage_NextOutageAnnounced()
+    {
+        var config = Config();
+        await Cycle(config);
+        await _scheduler.CheckAllAsync([], config, CancellationToken.None);
+        await Cycle(config);
+
+        Assert.Equal(["down", "down"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task DisabledMidOutage_RecoveryStillSentAfterReenable()
+    {
+        var config = Config();
+        await Cycle(config);
+        await _scheduler.CheckAllAsync([], config, CancellationToken.None);
+        _net.Up.Add(Site);
+        await Cycle(config);
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task RetriesRaisedMidOutage_KeepsRecordingDown()
+    {
+        await Cycle(Config());
+        var first = _store.GetLatest("site")!.Id;
+        await Cycle(Config(), retries: 5);
+
+        Assert.NotEqual(first, _store.GetLatest("site")!.Id);
+        Assert.False(LatestUp);
+    }
+
+    [Fact]
+    public async Task WebhookAddedMidOutage_GetsDownThenUp()
+    {
+        await Cycle(Config() with { Webhooks = [] });
+        await Cycle(Config());
+        _net.Up.Add(Site);
+        await Cycle(Config());
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task RecoveryUndelivered_RetriedUntilDelivered()
+    {
+        await Cycle(Config());
+        _net.Up.Add(Site);
+        _net.Up.Remove(Hook);
+        await Cycle(Config());
+        _net.Up.Add(Hook);
+        await Cycle(Config());
+        await Cycle(Config());
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task Restart_AfterAStaleDown_AnnouncesAgain()
+    {
+        _store.Record("site", DateTimeOffset.UtcNow.AddHours(-2), up: false, 1);
+
+        await Cycle(Config());
+
+        Assert.Equal(["down"], _net.Webhooks);
+    }
+
+    private Task CycleAfterRestart(MonitoringConfig config) =>
+        new MonitorScheduler(_net, _store, _content, NullLogger<MonitorScheduler>.Instance)
+            .CheckAllAsync([new MonitorTarget("site", "Site", Site)], config, CancellationToken.None);
+
+    [Fact]
+    public async Task Restart_WithDownUndelivered_StillSendsDownThenUp()
+    {
+        _net.Up.Remove(Hook);
+        await Cycle(Config());
+        await CycleAfterRestart(Config());
+        _net.Up.Add(Hook);
+        await CycleAfterRestart(Config());
+        await CycleAfterRestart(Config());
+        _net.Up.Add(Site);
+        await CycleAfterRestart(Config());
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task Restart_WithUpUndelivered_StillSendsUpOnce()
+    {
+        await Cycle(Config());
+        _net.Up.Add(Site);
+        _net.Up.Remove(Hook);
+        await Cycle(Config());
+        _net.Up.Add(Hook);
+        await CycleAfterRestart(Config());
+        await CycleAfterRestart(Config());
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task Restart_AfterDownNeverDelivered_NoLoneRecovery()
+    {
+        _net.Up.Remove(Hook);
+        await Cycle(Config());
+        _net.Up.Add(Hook);
+        _net.Up.Add(Site);
+        await CycleAfterRestart(Config());
+
+        Assert.Empty(_net.Webhooks);
+    }
+
+    [Fact]
+    public async Task Restart_KeepsCooldown()
+    {
+        await Cycle(Config(cooldown: 60));
+        _net.Up.Add(Site);
+        await Cycle(Config(cooldown: 60));
+        _net.Up.Remove(Site);
+        await CycleAfterRestart(Config(cooldown: 60));
+
+        Assert.Equal(["down", "up"], _net.Webhooks);
+    }
+
+    [Fact]
+    public async Task AlertTimeInTheFuture_DoesNotSuppressDown()
+    {
+        _store.SaveMonitorState("site", new MonitorState(false, 0, false, false, DateTimeOffset.UtcNow.AddYears(1)));
+
+        await Cycle(Config(cooldown: 60));
+
+        Assert.Equal(["down"], _net.Webhooks);
+    }
+
     private sealed class FakeNetwork : HttpMessageHandler, IHttpClientFactory
     {
         public HashSet<string> Up { get; } = [];

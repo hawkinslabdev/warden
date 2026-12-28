@@ -28,7 +28,7 @@ public sealed record IncidentDraft(
         if (Maintenance)
             sb.Append("maintenance: true\n");
         if (Monitors.Count > 0)
-            sb.Append("monitors: [").Append(string.Join(", ", Monitors)).Append("]\n");
+            sb.Append("monitors: [").Append(string.Join(", ", Monitors.Select(MonitorScalar))).Append("]\n");
         if (Degraded && !Maintenance)
             sb.Append("status: degraded\n");
         if (!string.IsNullOrWhiteSpace(Description))
@@ -47,7 +47,11 @@ public sealed record IncidentDraft(
 
     // quoted; a bare scalar with ": " or a leading "-" reparses as structure
     internal static string YamlScalar(string? value) =>
-        "\"" + (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ").Replace("\r", "") + "\"";
+        "\"" + string.Concat((value ?? "").Replace("\r\n", "\n").Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' or '\uFEFF' ? ' ' : c))
+            .Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    private static string MonitorScalar(string id) =>
+        id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && char.IsAsciiLetterOrDigit(id[0]) ? id : YamlScalar(id);
 
     internal static string Slugify(string title)
     {

@@ -97,6 +97,10 @@ Puts every page behind a self-hosted [ALTCHA](https://altcha.org) proof-of-work 
 
 Off by default. Set the OIDC variables below to enable `/admin`, where you can toggle and reorder monitors and configure webhook notifications.
 
+Settings saved in the panel are stored in `data/warden.db` and override `config.json`. The restore button next to a section heading removes that section's overrides. **Undo** reverts the last saved change. It does not recover deleted check history.
+
+If `config.json` is invalid: the last valid version loaded since startup stays in use, and the panel shows the line of the error.
+
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `OIDC_ISSUER` | none | Provider URL. `https`, or `http` on loopback. |

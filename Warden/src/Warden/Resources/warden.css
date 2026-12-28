@@ -142,6 +142,35 @@ body {
 .admin-section {
     margin: 0 0 3rem;
 }
+.admin-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.25rem;
+    margin: 0 0 0.5rem;
+}
+.content .admin-section-head .admin-section-title {
+    margin: 0;
+}
+.admin-add > summary {
+    list-style: none;
+    width: 2.25rem;
+}
+.admin-add[open] > summary::after {
+    display: none;
+}
+.admin-add > summary::-webkit-details-marker {
+    display: none;
+}
+.admin-add[open] > summary {
+    margin-bottom: 0.5rem;
+}
+.admin-cooldown {
+    margin-top: 1rem;
+}
+.admin-grid[hidden] {
+    display: none;
+}
 .content .admin-section-title {
     font-family: var(--font-display);
     font-size: 1.1rem;
@@ -676,6 +705,15 @@ textarea.admin-input {
     color: var(--text-color);
     font-size: 0.875rem;
     line-height: 1.5;
+}
+.toast:has(.admin-btn) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+.toast--fixed {
+    cursor: default;
 }
 .toast--ok {
     --toast-tone: var(--status-ok);
@@ -2503,6 +2541,7 @@ a.status-monitor-badge:hover {
     font-weight: 600;
 }
 .status-incident-badge--resolved,
+.status-incident-badge--planned,
 .status-maintenance-badge--planned,
 .status-maintenance-badge--ended {
     color: var(--text-muted);
@@ -3055,6 +3094,16 @@ a.status-monitor-badge:hover {
     }
     .admin-grid--hook > .admin-field:not(.admin-field--switch) {
         grid-column: 1 / -1;
+    }
+    .admin-rows .admin-grid--hook .admin-field-label.admin-field-label {
+        display: block;
+        position: static;
+        width: auto;
+        height: auto;
+        margin: 0 0 0.35rem;
+        overflow: visible;
+        clip: auto;
+        clip-path: none;
     }
     .admin-pair {
         grid-template-columns: 1fr;

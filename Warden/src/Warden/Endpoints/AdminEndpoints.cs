@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
 using Warden.Configuration;
 using Warden.Models;
@@ -13,7 +16,7 @@ internal static class AdminEndpoints
 {
     private const int MaxWebhooks = 20;
     private const int MaxBodyLength = 20_000;
-    private const int MaxHeartbeatsPerMonitor = 6_000_000;
+    internal const int MaxHeartbeatsPerMonitor = 6_000_000;
     private const int MaxTitleLength = 200;
     private const int MaxDescriptionLength = 300;
 
@@ -44,6 +47,8 @@ internal static class AdminEndpoints
         admin.MapGet("", RenderAdmin);
         // one form, one write: monitors, their order, webhooks and timing land together or not at all
         admin.MapPost("/settings", SaveSettings);
+        admin.MapPost("/undo", UndoSettings);
+        admin.MapPost("/restore", RestoreSection);
         admin.MapPost("/reset", ResetMonitor);
         admin.MapPost("/incident", ComposeIncident);
         admin.MapPost("/webhook-test", TestWebhook);
@@ -54,9 +59,10 @@ internal static class AdminEndpoints
     private static Task RenderAdmin(HttpContext ctx, ContentService content, HeartbeatStore store, PageResponder responder, AuthOptions auth, IAntiforgery antiforgery) =>
         WriteAdminAsync(ctx, content, store, responder, auth, antiforgery, ctx.Request.Query["flash"].ToString(), draft: null);
 
-    private static async Task WriteAdminAsync(HttpContext ctx, ContentService content, HeartbeatStore store, PageResponder responder, AuthOptions auth, IAntiforgery antiforgery, string? flash, string? draft)
+    private static async Task WriteAdminAsync(HttpContext ctx, ContentService content, HeartbeatStore store, PageResponder responder, AuthOptions auth, IAntiforgery antiforgery, string? flash, IncidentDraft? draft)
     {
         var monitoring = content.SiteConfig?.Monitoring;
+        var overrides = await ctx.RequestServices.GetRequiredService<AdminOverrideStore>().GetMonitoringAsync(ctx.RequestAborted);
         var html = AdminPage.Render(
             monitoring,
             await LiveStatusesAsync(content, store, monitoring, ctx.RequestAborted),
@@ -65,7 +71,11 @@ internal static class AdminEndpoints
             antiforgery.GetAndStoreTokens(ctx),
             Subject(ctx),
             flash,
-            draft);
+            draft,
+            Revision(monitoring),
+            AdminPage.SectionKeys.Where(s => s.Value.Any(k => overrides?.ContainsKey(k) == true)).Select(s => s.Key).ToHashSet(),
+            canUndo: ctx.Request.Query["undo"] == "1",
+            content.ConfigError is { } error ? Localization.Current.AdminConfigInvalid(error.Line) : null);
 
         await responder.WriteAsync(ctx, new PageView(
             Title: Localization.Current.AdminTitle,
@@ -80,19 +90,23 @@ internal static class AdminEndpoints
     // same verdict as the public page
     private static async Task<Dictionary<string, MonitorStatus>> LiveStatusesAsync(ContentService content, HeartbeatStore store, MonitoringConfig? monitoring, CancellationToken ct)
     {
-        var ids = (monitoring?.Targets ?? []).Select(t => t.Id).ToList();
+        var ids = (monitoring?.Targets ?? []).Select(t => t.Id).Distinct().ToList();
         var pages = await content.GetAllPagesAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var incidents = IncidentContent.ActiveIncidentMonitorIds(pages, now, ids);
         var maintained = IncidentContent.ActiveMaintenanceMonitorIds(pages, now, ids);
+        var staleAfter = StatusEndpoints.StaleAfter(MonitorScheduler.CheckInterval(monitoring));
         return ids.ToDictionary(id => id, id =>
             IncidentContent.StatusOverride(id, incidents, maintained)
-            ?? (store.GetLatest(id) is { } beat ? (beat.Data.Up ? MonitorStatus.Up : MonitorStatus.Down) : MonitorStatus.Unknown));
+            ?? StatusEndpoints.LatestStatus(store, id, staleAfter));
     }
 
     private static async Task<IResult> SaveSettings(HttpContext ctx, AdminConfigWriter writer, ContentService content, CancellationToken ct)
     {
         var form = await ctx.Request.ReadFormAsync(ct);
+        if (IsStale(form, content))
+            return Back(ctx, "settings-changed");
+        var current = content.SiteConfig?.Monitoring;
 
         // parsed and validated before the file is touched, so a rejected value never half-writes the config
         var edits = new List<MonitorEdit>();
@@ -116,7 +130,7 @@ internal static class AdminEndpoints
         // the panel always renders at least one blank webhook row, so no "url" at all means the section
         // was not part of this post and the stored list is left alone rather than emptied
         var webhooksPosted = form["url"].Count > 0;
-        if (ReadWebhooks(form, out var webhooks) is { } webhookError)
+        if (ReadWebhooks(form, current?.Webhooks ?? [], out var webhooks) is { } webhookError)
             return Back(ctx, webhookError);
 
         var timingPosted = form.ContainsKey("intervalSeconds")
@@ -134,9 +148,24 @@ internal static class AdminEndpoints
         if (edits.Any(e => !known.Contains(e.Id)))
             return Back(ctx, "unknown-monitor");
 
+        var targets = current?.Targets ?? [];
+        var monitorsChanged = order.Length > 0 || edits.Any(e => targets.First(t => t.Id == e.Id) is var t
+            && (e.Enabled != (t.Enabled != false) || e.Hidden != (t.Hidden == true) || (e.Retries ?? 0) != (t.Retries ?? 0)));
+        var webhooksChanged = webhooksPosted
+            && !JsonNode.DeepEquals(WebhooksNode(webhooks), WebhooksNode(current?.Webhooks ?? []));
+        var timing = new (string Key, int? Value, int? Current)[]
+        {
+            ("intervalSeconds", interval, current?.IntervalSeconds),
+            ("retentionDays", retention, current?.RetentionDays),
+            ("webhookCooldownMinutes", cooldown, current?.WebhookCooldownMinutes),
+        }.Where(f => form.ContainsKey(f.Key) && f.Value != f.Current).ToList();
+
+        if (!monitorsChanged && !webhooksChanged && timing.Count == 0)
+            return Back(ctx, "saved");
+
         var ok = await writer.UpdateMonitoringAsync(monitoring =>
         {
-            foreach (var edit in edits)
+            foreach (var edit in monitorsChanged ? edits : [])
             {
                 var target = AdminConfigWriter.GetOrAddTarget(monitoring, edit.Id);
                 AdminConfigWriter.SetFlag(target, "enabled", edit.Enabled, omitWhen: true);
@@ -146,19 +175,14 @@ internal static class AdminEndpoints
 
             ApplyOrder(monitoring, order);
 
-            if (webhooksPosted)
-                ApplyWebhooks(monitoring, webhooks);
+            if (webhooksChanged)
+                monitoring["webhooks"] = WebhooksNode(webhooks);
 
-            if (timingPosted)
-            {
-                AdminConfigWriter.SetInt(monitoring, "intervalSeconds", interval);
-                AdminConfigWriter.SetInt(monitoring, "retentionDays", retention);
-                AdminConfigWriter.SetInt(monitoring, "webhookCooldownMinutes", cooldown is > 0 ? cooldown : null);
-            }
+            foreach (var (key, value, _) in timing)
+                AdminConfigWriter.SetInt(monitoring, key, value);
         }, ct);
 
-        if (ok) await content.ForceRebuildAsync(ct);
-        return Back(ctx, ok ? "saved" : "write-failed");
+        return ok ? await ApplySavedAsync(ctx, content, "saved", undo: true) : Back(ctx, "write-failed");
     }
 
     private sealed record MonitorEdit(string Id, bool Enabled, bool Hidden, int? Retries);
@@ -187,71 +211,108 @@ internal static class AdminEndpoints
     }
 
     /// <summary>Null when every row is acceptable, otherwise the flash key naming what was wrong.</summary>
-    private static string? ReadWebhooks(IFormCollection form, out List<WebhookEdit> webhooks)
+    private static string? ReadWebhooks(IFormCollection form, IReadOnlyList<WebhookTarget> current, out List<WebhookTarget> webhooks)
     {
         webhooks = [];
         var urls = form["url"];
         var headerNames = form["headerName"];
         var headerValues = form["headerValue"];
 
-        for (var i = 0; i < urls.Count && webhooks.Count < MaxWebhooks; i++)
+        for (var i = 0; i < urls.Count; i++)
         {
             var url = (urls[i] ?? "").Trim();
             if (url.Length == 0)
                 continue;
+            if (webhooks.Count == MaxWebhooks)
+                return "too-many-webhooks";
             if (!IsPostableUrl(url))
                 return "bad-webhook-url";
-            var name = Nth(headerNames, i);
+            var name = Nth(headerNames, i)?.Trim();
             var value = Nth(headerValues, i);
             // a blank name means "no header"; a blank value means "keep the stored secret"
-            if (!string.IsNullOrWhiteSpace(name) && !MonitorScheduler.IsSafeHeader(name, value))
+            if (!string.IsNullOrEmpty(name) && !MonitorScheduler.IsSafeHeader(name, value))
                 return "bad-webhook-header";
-            webhooks.Add(new WebhookEdit(url, name, value, Enabled: form[$"webhookEnabled:{i}"] == "on"));
+
+            Dictionary<string, string>? headers = null;
+            if (!string.IsNullOrEmpty(name))
+            {
+                headers = string.IsNullOrEmpty(value)
+                    ? StoredHeaders(current, i, url, name)
+                    : new Dictionary<string, string> { [name] = value };
+                if (headers is null)
+                    return "missing-webhook-secret";
+            }
+            webhooks.Add(new WebhookTarget(url, headers, form[$"webhookEnabled:{i}"] == "on" ? null : false));
         }
 
         return null;
     }
 
-    private sealed record WebhookEdit(string Url, string? Name, string? Value, bool Enabled);
-
-    private static void ApplyWebhooks(JsonObject monitoring, IReadOnlyList<WebhookEdit> webhooks)
+    private static Dictionary<string, string>? StoredHeaders(IReadOnlyList<WebhookTarget> current, int index, string url, string name)
     {
-        var existing = ExistingHeaders(monitoring);
-        if (webhooks.Count == 0)
-        {
-            // empty array, not removed key.
-            monitoring["webhooks"] = new JsonArray();
-            return;
-        }
-
-        var array = new JsonArray();
-        foreach (var (url, name, value, enabled) in webhooks)
-        {
-            var node = new JsonObject { ["url"] = url };
-            if (!enabled)
-                node["enabled"] = false;
-            // ponytail: blank keeps the stored secret; one header per webhook, repeated rows if two are needed
-            var headers = string.IsNullOrWhiteSpace(name)
-                ? null
-                : string.IsNullOrEmpty(value)
-                    ? existing.GetValueOrDefault(url)
-                    : new JsonObject { [name!] = value };
-            if (headers is not null)
-                node["headers"] = headers.DeepClone();
-            array.Add(node);
-        }
-        monitoring["webhooks"] = array;
+        var sameRow = index < current.Count ? current[index] : null;
+        return current.Prepend(sameRow)
+            .FirstOrDefault(w => w?.Url == url && w.Headers?.Keys.Contains(name, StringComparer.OrdinalIgnoreCase) == true)
+            ?.Headers;
     }
 
-    private static Dictionary<string, JsonNode> ExistingHeaders(JsonObject monitoring)
+    private static readonly JsonSerializerOptions OverrideJsonOptions = new(JsonSerializerDefaults.Web)
     {
-        var map = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
-        if (monitoring["webhooks"] is not JsonArray array)
-            return map;
-        foreach (var node in array.OfType<JsonObject>())
-            if ((string?)node["url"] is { } url && node["headers"] is { } headers)
-                map[url] = headers;
-        return map;
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static JsonNode WebhooksNode(IEnumerable<WebhookTarget> webhooks) =>
+        JsonSerializer.SerializeToNode(webhooks.Select(w => w with
+        {
+            Headers = w.Headers is { Count: > 0 } ? w.Headers : null,
+            Enabled = w.Enabled == false ? false : null,
+        }), OverrideJsonOptions)!;
+
+    private static string Revision(MonitoringConfig? monitoring) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(monitoring)))[..16];
+
+    private static bool IsStale(IFormCollection form, ContentService content) =>
+        form["revision"].ToString() is { Length: > 0 } revision && revision != Revision(content.SiteConfig?.Monitoring);
+
+    private static async Task<IResult> ApplySavedAsync(HttpContext ctx, ContentService content, string flash, bool undo)
+    {
+        try
+        {
+            await content.ForceRebuildAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            ctx.RequestServices.GetRequiredService<ILogger<AdminConfigWriter>>()
+                .LogError(ex, "Settings were saved but could not be applied");
+            return Back(ctx, "saved-not-applied");
+        }
+        return Back(ctx, flash, undo);
+    }
+
+    private static async Task<IResult> UndoSettings(HttpContext ctx, AdminConfigWriter writer, ContentService content, CancellationToken ct)
+    {
+        var form = await ctx.Request.ReadFormAsync(ct);
+        if (IsStale(form, content))
+            return Back(ctx, "settings-changed");
+        return await writer.UndoMonitoringAsync(ct)
+            ? await ApplySavedAsync(ctx, content, "undone", undo: false)
+            : Back(ctx, "write-failed");
+    }
+
+    private static async Task<IResult> RestoreSection(HttpContext ctx, AdminConfigWriter writer, ContentService content, CancellationToken ct)
+    {
+        var form = await ctx.Request.ReadFormAsync(ct);
+        if (IsStale(form, content))
+            return Back(ctx, "settings-changed");
+        if (!AdminPage.SectionKeys.TryGetValue(form["section"].ToString(), out var keys))
+            return Back(ctx, "write-failed");
+
+        var ok = await writer.UpdateMonitoringAsync(monitoring =>
+        {
+            foreach (var key in keys)
+                monitoring.Remove(key);
+        }, ct);
+        return ok ? await ApplySavedAsync(ctx, content, "restored", undo: true) : Back(ctx, "write-failed");
     }
 
     private static async Task<IResult> ResetMonitor(HttpContext ctx, HeartbeatStore store, ContentService content, CancellationToken ct)
@@ -305,7 +366,8 @@ internal static class AdminEndpoints
             return Results.Redirect(url);
 
         // rendered in place; ?draft= would reflect the whole file out of the query string
-        await WriteAdminAsync(ctx, content, store, responder, auth, antiforgery, "draft-ready", draft.Markdown());
+        await WriteAdminAsync(ctx, content, store, responder, auth, antiforgery,
+            IncidentDraft.ResolveBase(auth) is null ? "draft-ready" : "draft-too-long", draft);
         return Results.Empty;
     }
 
@@ -334,24 +396,20 @@ internal static class AdminEndpoints
     {
         var form = await ctx.Request.ReadFormAsync(ct);
         var url = form["remove"].ToString();
-        if (url.Length == 0 || !(content.SiteConfig?.Monitoring?.Webhooks ?? []).Any(w => w.Url == url))
+        var webhooks = (content.SiteConfig?.Monitoring?.Webhooks ?? []).ToList();
+        var index = webhooks.FindIndex(w => w.Url == url);
+        if (url.Length == 0 || index < 0)
             return Back(ctx, "write-failed");
+        webhooks.RemoveAt(index);
 
-        var ok = await writer.UpdateMonitoringAsync(monitoring =>
-        {
-            if (monitoring["webhooks"] is JsonArray array
-                && array.OfType<JsonObject>().FirstOrDefault(n => (string?)n["url"] == url) is { } node)
-                array.Remove(node);
-        }, ct);
-
-        if (ok) await content.ForceRebuildAsync(ct);
-        return Back(ctx, ok ? "webhook-removed" : "write-failed");
+        var ok = await writer.UpdateMonitoringAsync(monitoring => monitoring["webhooks"] = WebhooksNode(webhooks), ct);
+        return ok ? await ApplySavedAsync(ctx, content, "webhook-removed", undo: true) : Back(ctx, "write-failed");
     }
 
-    private static IResult Back(HttpContext ctx, string flash)
+    private static IResult Back(HttpContext ctx, string flash, bool undo = false)
     {
         var adminPath = ctx.RequestServices.GetRequiredService<AuthOptions>().AdminPath;
-        return Results.Redirect($"{ctx.Request.PathBase}{adminPath}?flash={flash}");
+        return Results.Redirect($"{ctx.Request.PathBase}{adminPath}?flash={flash}{(undo ? "&undo=1" : "")}");
     }
 
     private static string? Subject(HttpContext ctx) =>

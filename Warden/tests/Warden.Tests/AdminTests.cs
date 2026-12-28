@@ -492,10 +492,45 @@ public sealed class IncidentDraftHostileInputTests
         Assert.StartsWith("description: \"", lines[2], StringComparison.Ordinal);
     }
 
+    private static readonly string[] HostileParts =
+    [
+        "\n", "\r", "\r\n", "\0", "\t", "\u001b", "\u007f", "\u0085", "\u2028", "\u2029", "\ufeff", "\ud800", "\udc00", "\u202e",
+        "\"", "\\", "'", "---", "...", "\n---\n", "\n...\n", "maintenance: true", "end: 2020-01-01", "redirect: https://evil.example",
+        "{{", "}}", "`{x}`", "[", "]", ", ", "#", "&a", "*a", "!!str", "|", ">", "%", "<script>", "\U0001F600", "a", " ", ": ",
+    ];
+
     [Fact]
-    public void MonitorIdsAreEmittedUnquoted_SoOnlyConfiguredIdsMayEverReachThem()
+    public void AnyDraftParsesBackToExactlyItsOwnFields()
     {
-        // unquoted, so the endpoint filters this list against the configured ids
+        var random = new Random(20261228);
+        var parser = new MarkdownService();
+        string Hostile() => string.Concat(Enumerable.Range(0, random.Next(1, 9)).Select(_ => HostileParts[random.Next(HostileParts.Length)]));
+
+        for (var i = 0; i < 3000; i++)
+        {
+            var (title, description, id) = ("t" + Hostile(), "d" + Hostile(), "m" + Hostile());
+            var markdown = Draft(title, description, Hostile(), [id, "b"]).Markdown();
+            var parsed = parser.Parse(System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(markdown)));
+
+            var input = System.Text.Json.JsonSerializer.Serialize(new { i, title, description, id });
+            Assert.True(parsed.Title?.StartsWith('t') == true, input);
+            Assert.True(parsed.Monitors is [var first, "b"] && first.StartsWith('m'), input);
+            Assert.True(parsed.PublishDate == DateTime.UnixEpoch, input);
+            Assert.True(!parsed.Maintenance && parsed.End is null && parsed.Redirect is null && parsed.Status is null, input);
+        }
+    }
+
+    [Fact]
+    public void ATitleKeepsItsVisibleText()
+    {
+        const string title = "API \"v2\": 50% down \\ `{id}` \U0001F600 # 1";
+
+        Assert.Equal(title, new MarkdownService().Parse(Draft(title).Markdown()).Title);
+    }
+
+    [Fact]
+    public void OrdinaryMonitorIdsAreEmittedUnquoted()
+    {
         Assert.Contains("monitors: [a, b]", Draft(monitors: ["a", "b"]).Markdown(), StringComparison.Ordinal);
     }
 

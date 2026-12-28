@@ -29,7 +29,8 @@ public sealed partial class ContentService : IHostedService, IDisposable
     // All read state lives in one immutable snapshot swapped atomically after a full build; readers never see half-built state
     private sealed record ContentSnapshot(
         IReadOnlyDictionary<string, DocumentationPage> Pages,
-        Config? Config);
+        Config? Config,
+        ConfigError? ConfigError = null);
 
     private static readonly ContentSnapshot EmptySnapshot = new(
         ImmutableDictionary<string, DocumentationPage>.Empty,
@@ -37,6 +38,7 @@ public sealed partial class ContentService : IHostedService, IDisposable
 
     private volatile ContentSnapshot _snapshot = EmptySnapshot;
     private string? _lastContentHash;
+    private string? _lastValidConfigJson;
     private readonly SemaphoreSlim _buildLock = new(1, 1);
     private readonly Channel<FileSystemEventArgs> _fileChannel =
         Channel.CreateBounded<FileSystemEventArgs>(new BoundedChannelOptions(256)
@@ -61,6 +63,8 @@ public sealed partial class ContentService : IHostedService, IDisposable
     public Task ForceRebuildAsync(CancellationToken cancellationToken) => RebuildAsync(cancellationToken);
 
     public Config? SiteConfig => _snapshot.Config;
+
+    public ConfigError? ConfigError => _snapshot.ConfigError;
 
     public long BuildVersion { get; private set; }
 
@@ -249,15 +253,19 @@ public sealed partial class ContentService : IHostedService, IDisposable
             return;
         }
 
-        var config = LoadConfig(docsPath, _logger);
+        var (config, configError) = LoadConfig(docsPath);
         if (config is not null)
         {
             var overrideBlob = _overrides is null ? null : await _overrides.GetMonitoringAsync(cancellationToken);
-            ApplyAdminOverrides(config, overrideBlob);
+            try
+            {
+                ApplyAdminOverrides(config, overrideBlob);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or ArgumentException or OverflowException)
+            {
+                _logger.LogError(ex, "Failed to apply saved admin settings; config.json values are used");
+            }
         }
-
-        DateFormatter.Current = DateFormatter.From(Config.ResolveLocale(config));
-        Localization.Current = Localization.From(docsPath, config, _logger);
 
         // Sorted for deterministic hashing, regardless of FS enumeration order.
         var allFiles = Directory.GetFiles(docsPath, "*.md", ContentLinks.NoLinks).Order().ToArray();
@@ -325,6 +333,8 @@ public sealed partial class ContentService : IHostedService, IDisposable
                 Status: parsed.Status,
                 Pinned: parsed.Pinned
             );
+            if (page is { Maintenance: true, End: null })
+                _logger.LogWarning("Maintenance window {Path} has no end; it is not shown on the status page", normalizedRelativePath);
 
             pageMap[pagePath] = page;
             pages.Add(page);
@@ -356,8 +366,13 @@ public sealed partial class ContentService : IHostedService, IDisposable
 
         var snapshot = new ContentSnapshot(
             pageMap,
-            config);
+            config,
+            configError);
+        var dateFormatter = DateFormatter.From(Config.ResolveLocale(config));
+        var localization = Localization.From(docsPath, config, _logger);
 
+        DateFormatter.Current = dateFormatter;
+        Localization.Current = localization;
         _snapshot = snapshot;
 
         // Prevent unnecessary client reloads from spurious file events by verifying content changes!
@@ -579,26 +594,35 @@ public sealed partial class ContentService : IHostedService, IDisposable
         };
     }
 
-    private static Config? LoadConfig(string docsPath, ILogger logger)
+    private static readonly JsonSerializerOptions ConfigJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString
+    };
+
+    private (Config? Config, ConfigError? Error) LoadConfig(string docsPath)
     {
         var configPath = ResolveJsonFile(docsPath, "config.json");
         if (!File.Exists(configPath))
-            return null;
+            return (null, null);
 
         try
         {
             var json = File.ReadAllText(configPath);
-            return JsonSerializer.Deserialize<Config>(json, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true,
-                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString
-            });
+            var config = JsonSerializer.Deserialize<Config>(json, ConfigJsonOptions);
+            _lastValidConfigJson = json;
+            return (config, null);
         }
         catch (Exception ex)
         {
             // without this the whole site silently falls back to "status data unavailable" with nothing in the logs
-            logger.LogError(ex, "Failed to parse {ConfigPath}; site config ignored", configPath);
-            return null;
+            _logger.LogError(ex, "Failed to parse {ConfigPath}; last valid version is used if available", configPath);
+            var fallback = _lastValidConfigJson is { } lastValid
+                ? JsonSerializer.Deserialize<Config>(lastValid, ConfigJsonOptions)
+                : null;
+            return (fallback, new ConfigError((ex as JsonException)?.LineNumber + 1));
         }
     }
 }
+
+public sealed record ConfigError(long? Line);

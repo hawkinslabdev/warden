@@ -1023,6 +1023,11 @@ public static partial class LayoutProvider
                     return ids.join(',');
                 }}
                 fields.forEach(function(el) {{ el.setAttribute('data-base', fieldValue(el)); }});
+                var timing = settingsForm.querySelector('[data-history-limit]');
+                var interval = timing.querySelector('[name=intervalSeconds]');
+                var retention = timing.querySelector('[name=retentionDays]');
+                function numberOf(el) {{ return Number(el.value || el.placeholder); }}
+                var hookRows = Array.prototype.slice.call(settingsForm.querySelectorAll('[data-hook]'));
                 var baseOrder = readOrder();
 
                 function dirtyCount() {{
@@ -1036,6 +1041,15 @@ public static partial class LayoutProvider
                     // an empty value tells the server to leave the stored order alone, so only a real move is sent
                     if (orderInput) orderInput.value = order === baseOrder ? '' : order;
                     // always shown; enabled only with changes
+                    var checks = 86400 * numberOf(retention) / numberOf(interval);
+                    retention.setCustomValidity(checks > Number(timing.getAttribute('data-history-limit'))
+                        ? timing.getAttribute('data-history-message') : '');
+                    hookRows.forEach(function(row) {{
+                        var url = row.querySelector('[name=url]');
+                        var name = row.querySelector('[name=headerName]');
+                        var moved = [url, name].some(function(el) {{ return el.value !== el.getAttribute('data-base'); }});
+                        row.querySelector('[name=headerValue]').required = !!(url.value && name.value && moved);
+                    }});
                     var clean = dirtyCount() === 0;
                     actionBar.querySelector('.admin-actionbar-count').hidden = clean;
                     actionBar.querySelectorAll('button').forEach(function(b) {{ b.disabled = clean; }});
@@ -1050,6 +1064,7 @@ public static partial class LayoutProvider
                         if (el.type === 'checkbox' || el.type === 'radio') el.checked = base === '1';
                         else el.value = base;
                     }});
+                    hookRows.forEach(function(row) {{ row.hidden = false; }});
                     if (orderList) baseOrder.split(',').forEach(function(id) {{
                         var row = orderList.querySelector('[data-monitor-id=""' + id.replace(/""/g, '') + '""]');
                         if (row) orderList.appendChild(row);
@@ -1057,10 +1072,52 @@ public static partial class LayoutProvider
                     sync();
                 }});
 
+                settingsForm.querySelectorAll('[data-hook-remove]').forEach(function(btn) {{
+                    btn.addEventListener('click', function(e) {{
+                        e.preventDefault();
+                        var row = btn.closest('[data-hook]');
+                        row.querySelector('[name=url]').value = '';
+                        row.hidden = true;
+                        sync();
+                        settingsForm.querySelector('.admin-add > summary').focus();
+                    }});
+                }});
+
+                settingsForm.addEventListener('invalid', function(e) {{
+                    var panel = e.target.closest('details');
+                    if (panel) panel.open = true;
+                }}, true);
+
                 var saving = false;
-                settingsForm.addEventListener('submit', function() {{ saving = true; }});
+                var retentionDialog = document.getElementById('retention-dialog');
+                var confirmed = false;
+                var afterConfirm = null;
+                function askRetention(next) {{
+                    afterConfirm = next;
+                    retentionDialog.returnValue = '';
+                    retentionDialog.showModal();
+                }}
+                retentionDialog.addEventListener('close', function() {{
+                    if (retentionDialog.returnValue === 'confirm') afterConfirm();
+                }});
+                settingsForm.addEventListener('submit', function(e) {{
+                    var before = Number(retention.getAttribute('data-base') || retention.placeholder);
+                    if (numberOf(retention) < before && !confirmed) {{
+                        e.preventDefault();
+                        askRetention(function() {{ confirmed = true; settingsForm.requestSubmit(); }});
+                        return;
+                    }}
+                    confirmed = false;
+                    saving = true;
+                }});
+                var restoreTiming = document.querySelector('[form=restore-form][value=timing]');
+                if (restoreTiming) restoreTiming.addEventListener('click', function(e) {{
+                    e.preventDefault();
+                    askRetention(function() {{ restoreTiming.form.requestSubmit(restoreTiming); }});
+                }});
                 window.addEventListener('beforeunload', function(e) {{
-                    if (saving || dirtyCount() === 0) return;
+                    if (saving) {{ saving = false; return; }}
+                    if (dirtyCount() === 0) return;
                     e.preventDefault();
                     e.returnValue = '';
                 }});
@@ -1109,7 +1166,8 @@ public static partial class LayoutProvider
 
             var toastStack = document.getElementById('toast-stack');
             if (toastStack) {{
-                Array.prototype.forEach.call(toastStack.querySelectorAll('.toast'), function(toast) {{
+                if (/[?&]flash=/.test(location.search)) history.replaceState(null, '', location.pathname);
+                Array.prototype.forEach.call(toastStack.querySelectorAll('.toast:not(.toast--fixed)'), function(toast) {{
                     function dismiss() {{
                         toast.classList.add('is-leaving');
                         window.setTimeout(function() {{ toast.remove(); }}, 220);

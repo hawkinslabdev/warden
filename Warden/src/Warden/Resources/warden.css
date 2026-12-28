@@ -52,7 +52,9 @@ body {
 }
 @supports (animation-timeline: scroll()) {
     @keyframes warden-scroll-progress {
-        to { transform: scaleX(1); }
+        to {
+            transform: scaleX(1);
+        }
     }
     #scroll-indicator {
         animation: warden-scroll-progress auto linear both;
@@ -155,6 +157,7 @@ body {
 .admin-add > summary {
     list-style: none;
     width: 2.25rem;
+    margin-left: -0.55rem;
 }
 .admin-add[open] > summary::after {
     display: none;
@@ -166,7 +169,10 @@ body {
     margin-bottom: 0.5rem;
 }
 .admin-cooldown {
-    margin-top: 1rem;
+    margin-top: 2rem;
+}
+.admin-cooldown .admin-field-label {
+    white-space: nowrap;
 }
 .admin-grid[hidden] {
     display: none;
@@ -205,7 +211,7 @@ body {
 .content .admin-row {
     display: grid;
     align-items: center;
-    grid-template-columns: 1.75rem minmax(0, 1fr) 8rem auto auto 2.25rem;
+    grid-template-columns: 1.75rem minmax(0, 1fr) 6.5rem auto auto 2.25rem;
     column-gap: 0.75rem;
     margin: 0;
     padding: 0.4rem 0;
@@ -495,7 +501,10 @@ textarea.admin-input {
 .admin-choice {
     position: relative;
     color: var(--text-muted);
-    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+        color 0.15s ease,
+        border-color 0.15s ease,
+        background-color 0.15s ease;
 }
 /* the chip is the control; the native box stays focusable */
 .admin-choice input {
@@ -947,7 +956,9 @@ textarea.admin-input {
     transform: rotate(180deg);
 }
 @media (hover: hover) and (pointer: fine) {
-    .site-nav:not(:has(.top-nav-item.has-dropdown.open)) .top-nav-item.has-dropdown:hover .top-nav-chevron {
+    .site-nav:not(:has(.top-nav-item.has-dropdown.open))
+        .top-nav-item.has-dropdown:hover
+        .top-nav-chevron {
         transform: rotate(180deg);
     }
 }
@@ -968,7 +979,9 @@ textarea.admin-input {
     display: block;
 }
 @media (hover: hover) and (pointer: fine) {
-    .site-nav:not(:has(.top-nav-item.has-dropdown.open)) .top-nav-item.has-dropdown:hover .top-nav-dropdown-menu {
+    .site-nav:not(:has(.top-nav-item.has-dropdown.open))
+        .top-nav-item.has-dropdown:hover
+        .top-nav-dropdown-menu {
         display: block;
     }
 }
@@ -1175,7 +1188,8 @@ textarea.admin-input {
 .admin-btn[data-tip]::after {
     bottom: auto;
     top: calc(100% + 0.45rem);
-    transform: translateX(calc(-50% + var(--tip-shift, 0px))) translateY(-0.2rem);
+    transform: translateX(calc(-50% + var(--tip-shift, 0px)))
+        translateY(-0.2rem);
 }
 .prose abbr[data-tip]:hover::after,
 .prose abbr[data-tip]:focus::after,
@@ -1520,15 +1534,27 @@ pre code {
 }
 .prose .custom-block.info {
     color: var(--alert-note);
-    background-color: color-mix(in srgb, var(--alert-note) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-note) 10%,
+        var(--bg-color)
+    );
 }
 .prose .custom-block.warning {
     color: var(--alert-warning);
-    background-color: color-mix(in srgb, var(--alert-warning) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-warning) 10%,
+        var(--bg-color)
+    );
 }
 .prose .custom-block.danger {
     color: var(--alert-caution);
-    background-color: color-mix(in srgb, var(--alert-caution) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-caution) 10%,
+        var(--bg-color)
+    );
 }
 .prose .custom-block-title {
     font-weight: 700;
@@ -1739,7 +1765,11 @@ pre code {
 }
 .markdown-alert-note {
     border-left-color: var(--alert-note);
-    background-color: color-mix(in srgb, var(--alert-note) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-note) 10%,
+        var(--bg-color)
+    );
 }
 .markdown-alert-tip {
     border-left-color: var(--alert-tip);
@@ -1747,15 +1777,27 @@ pre code {
 }
 .markdown-alert-important {
     border-left-color: var(--alert-important);
-    background-color: color-mix(in srgb, var(--alert-important) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-important) 10%,
+        var(--bg-color)
+    );
 }
 .markdown-alert-warning {
     border-left-color: var(--alert-warning);
-    background-color: color-mix(in srgb, var(--alert-warning) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-warning) 10%,
+        var(--bg-color)
+    );
 }
 .markdown-alert-caution {
     border-left-color: var(--alert-caution);
-    background-color: color-mix(in srgb, var(--alert-caution) 10%, var(--bg-color));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-caution) 10%,
+        var(--bg-color)
+    );
 }
 .markdown-alert-note .markdown-alert-title svg {
     color: var(--alert-note);
@@ -1800,11 +1842,19 @@ badge[type="tip"] {
     color: var(--alert-tip);
 }
 badge[type="warning"] {
-    background-color: color-mix(in srgb, var(--alert-warning) 16%, var(--code-bg));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-warning) 16%,
+        var(--code-bg)
+    );
     color: var(--alert-warning);
 }
 badge[type="danger"] {
-    background-color: color-mix(in srgb, var(--alert-caution) 16%, var(--code-bg));
+    background-color: color-mix(
+        in srgb,
+        var(--alert-caution) 16%,
+        var(--code-bg)
+    );
     color: var(--alert-caution);
 }
 h1 badge,
@@ -2004,7 +2054,9 @@ h6 {
     transform: translateX(-50%) translateY(0);
 }
 @media (hover: hover) and (pointer: fine) {
-    .site-nav:not(:has(.top-nav-item.has-dropdown.open)) .top-nav-item.has-dropdown:hover .top-nav-dropdown-menu {
+    .site-nav:not(:has(.top-nav-item.has-dropdown.open))
+        .top-nav-item.has-dropdown:hover
+        .top-nav-dropdown-menu {
         display: flex;
         opacity: 1;
         visibility: visible;
@@ -2451,7 +2503,11 @@ a.status-monitor-badge:hover {
     background: var(--status-warn);
 }
 .status-tick--down {
-    background-image: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0 3px, transparent 3px 7px);
+    background-image: repeating-linear-gradient(
+        135deg,
+        rgba(0, 0, 0, 0.22) 0 3px,
+        transparent 3px 7px
+    );
 }
 .status-tick.status-tick--active-day {
     position: relative;
@@ -2804,7 +2860,11 @@ a.status-monitor-badge:hover {
     line-height: 1;
 }
 .site-footer {
-    width: min(var(--measure), var(--measure-wide) - 2 * clamp(1.25rem, 5vw, 2.75rem), 100% - 2 * clamp(1.25rem, 5vw, 2.75rem));
+    width: min(
+        var(--measure),
+        var(--measure-wide) - 2 * clamp(1.25rem, 5vw, 2.75rem),
+        100% - 2 * clamp(1.25rem, 5vw, 2.75rem)
+    );
     margin: 5.5rem auto 3rem;
     padding: 1.75rem 0 0;
     border-top: 1px solid var(--border);
@@ -2997,7 +3057,19 @@ a.status-monitor-badge:hover {
         font-weight: 700;
         letter-spacing: -0.02em;
         flex: 0 0 auto;
-        margin-left: max(0px, calc((100% - min(var(--measure), var(--measure-wide) - 2 * var(--topbar-pad))) / 2));
+        margin-left: max(
+            0px,
+            calc(
+                (
+                        100% -
+                            min(
+                                var(--measure),
+                                var(--measure-wide) - 2 * var(--topbar-pad)
+                            )
+                    ) /
+                    2
+            )
+        );
     }
     .site-nav-wrap {
         order: 2;
@@ -3014,17 +3086,20 @@ a.status-monitor-badge:hover {
         order: 3;
         position: static;
         flex: 0 0 auto;
-        margin-right: max(0px, calc((100% - min(var(--measure), var(--measure-wide) - 2 * var(--topbar-pad))) / 2));
+        margin-right: max(
+            0px,
+            calc(
+                (
+                        100% -
+                            min(
+                                var(--measure),
+                                var(--measure-wide) - 2 * var(--topbar-pad)
+                            )
+                    ) /
+                    2
+            )
+        );
     }
-}
-/* labels once, on the first webhook row */
-.admin-rows .admin-grid + .admin-grid .admin-field-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
 }
 .admin-input[type="number"] {
     -moz-appearance: textfield;
@@ -3035,8 +3110,15 @@ a.status-monitor-badge:hover {
     -webkit-appearance: none;
     margin: 0;
 }
-.admin-grid--hook {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 5rem 2.25rem;
+.admin-grid--hook,
+.admin-grid--settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 4.5rem 2.25rem;
+}
+.admin-hook-url {
+    grid-column: span 2;
+}
+.admin-rows .admin-grid--hook + .admin-grid--hook {
+    margin-top: 1rem;
 }
 .admin-switch-box {
     display: flex;
@@ -3092,18 +3174,14 @@ a.status-monitor-badge:hover {
     .admin-grid--hook {
         grid-template-columns: minmax(0, 1fr) 5rem 2.25rem;
     }
+    .admin-grid--settings {
+        grid-template-columns: minmax(0, 1fr);
+    }
     .admin-grid--hook > .admin-field:not(.admin-field--switch) {
         grid-column: 1 / -1;
     }
-    .admin-rows .admin-grid--hook .admin-field-label.admin-field-label {
-        display: block;
-        position: static;
-        width: auto;
-        height: auto;
-        margin: 0 0 0.35rem;
-        overflow: visible;
-        clip: auto;
-        clip-path: none;
+    .admin-hook-more {
+        grid-column: -2;
     }
     .admin-pair {
         grid-template-columns: 1fr;

@@ -192,10 +192,7 @@ internal static class AdminPage
                   .Append("\" data-tip=\"").Append(E(l.AdminWebhookAdd)).Append("\">")
                   .Append(Icon("<path d=\"M12 5v14\"/><path d=\"M5 12h14\"/>")).Append("</summary>");
             sb.Append("<div class=\"admin-grid admin-grid--hook\" data-hook>");
-            AppendText(sb, "url", l.AdminWebhookUrl, hook?.Url, null, "url", title: l.AdminWebhookUrlHint, pattern: "https?://.+");
-            AppendText(sb, "headerName", l.AdminWebhookHeaderName, header?.Key, null, "text");
-            AppendText(sb, "headerValue", l.AdminWebhookHeaderValue, null, header is null ? null : "••••••••", "password",
-                title: header is null ? null : l.AdminWebhookSecretKept);
+            AppendText(sb, "url", l.AdminWebhookUrl, hook?.Url, null, "url", "admin-hook-url", title: l.AdminWebhookUrlHint, pattern: "https?://.+");
             sb.Append("<label class=\"admin-field admin-field--switch\"><span class=\"admin-field-label\">").Append(E(l.AdminWebhookEnabled))
               .Append("</span><span class=\"admin-switch-box\"><input class=\"admin-switch-input\" type=\"checkbox\" role=\"switch\" name=\"webhookEnabled:")
               .Append(i).Append('"').Append(hook?.Enabled != false ? " checked" : "").Append("></span></label>");
@@ -213,10 +210,13 @@ internal static class AdminPage
                   .Append("</div></details>");
             else
                 sb.Append("<span></span>");
+            AppendText(sb, "headerName", l.AdminWebhookHeaderName, header?.Key, null, "text");
+            AppendText(sb, "headerValue", l.AdminWebhookHeaderValue, null, header is null ? null : "••••••••", "password",
+                title: header is null ? null : l.AdminWebhookSecretKept);
             sb.Append(hook is null ? "</div></details>" : "</div>");
         }
 
-        sb.Append("</div><div class=\"admin-grid admin-cooldown\">");
+        sb.Append("</div><div class=\"admin-grid admin-grid--settings admin-cooldown\">");
         AppendNumber(sb, "webhookCooldownMinutes", l.AdminCooldown, monitoring?.WebhookCooldownMinutes, 0, 10_080, placeholder: "0");
         sb.Append("</div></section>");
     }
@@ -225,7 +225,7 @@ internal static class AdminPage
     {
         var l = Localization.Current;
         OpenSection(sb, l.AdminTimingHeading, "timing", overridden);
-        sb.Append("<div class=\"admin-grid\" data-history-limit=\"").Append(Endpoints.AdminEndpoints.MaxHeartbeatsPerMonitor)
+        sb.Append("<div class=\"admin-grid admin-grid--settings\" data-history-limit=\"").Append(Endpoints.AdminEndpoints.MaxHeartbeatsPerMonitor)
           .Append("\" data-history-message=\"").Append(E(l.AdminFlashHistoryTooLarge)).Append("\">");
         AppendNumber(sb, "intervalSeconds", l.AdminInterval, monitoring?.IntervalSeconds, 5, 86_400, placeholder: MonitorScheduler.DefaultIntervalSeconds.ToString());
         AppendNumber(sb, "retentionDays", l.AdminRetention, monitoring?.RetentionDays, 1, 3650, placeholder: MonitorScheduler.DefaultRetentionDays.ToString());
